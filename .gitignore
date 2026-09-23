@@ -2,6 +2,7 @@ data/
 cache/
 *.parquet
 .venv/
+CLAUDE.md
 
 
 # Python-generated files

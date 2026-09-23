@@ -66,6 +66,11 @@ class Cache:
     """The derived Parquet cache."""
     root: Path
 
+    def ensure(self) -> None:
+        """Create the cache directories."""
+        for sub in ("tracking", "ball", "events"):
+            (self.root / sub).mkdir(parents=True, exist_ok=True)
+
     def tracking(self, game_id: int) -> Path:
         return self.root / "tracking" / f"{game_id}.parquet"
 

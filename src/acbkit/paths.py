@@ -6,14 +6,19 @@ from pathlib import Path
 
 from platformdirs import user_cache_dir
 
-
 __all__ = [
-    "SourceLayout", "CacheLayout", "source", "cache", "source_candidates",
-    "DataNotFoundError", "CacheError", "CACHE_VERSION",
+    "CACHE_VERSION",
+    "Cache",
+    "CacheError",
+    "DataNotFoundError",
+    "Source",
+    "cache",
+    "source",
+    "source_candidates",
 ]
 
 #: Bump when the Parquet schema or its meaning changes; older caches are refused.
-CACHE_VERSION = 1
+CACHE_VERSION = 6
 
 DIRNAME = "opendata-basketball"
 _ENV_SOURCE, _ENV_CACHE, _APP = "ACBKIT_DATA", "ACBKIT_CACHE", "acbkit"
@@ -47,7 +52,7 @@ class Source:
         """`kind` is 'shots', 'drives' or 'picks'."""
         if kind not in {"shots", "drives", "picks"}:
             raise ValueError(f"unknown aggregate {kind!r}; expected shots/drives/picks")      #Here the season is fixed to 2025-2026, but it could be a parameter in the future
-        return self.root / "data" / "aggregates" / f"acb_{kind}_aggregates_20252026.json" 
+        return self.root / "data" / "aggregates" / f"acb_{kind}aggregates_20252026.csv"
     
     def player_aliases(self) -> Path: 
         return self.root / "data" / "player_id_aliases.csv"
@@ -80,6 +85,17 @@ class Cache:
     def events(self, table: str) -> Path:
         return self.root / "events" / f"{table}.parquet"
 
+    def tracking_all(self) -> Path:
+        """Glob matching every game's tracking, for `pl.scan_parquet`."""
+        return self.root / "tracking" / "*.parquet"
+
+    def ball_all(self) -> Path:
+        """Glob matching every game's ball frames, for `pl.scan_parquet`."""
+        return self.root / "ball" / "*.parquet"
+
+    def aggregates(self, kind: str) -> Path:
+        return self.root / f"acb_{kind}_aggregates_20252026.parquet"
+
     def games(self) -> Path:
         return self.root / "games.parquet"
 
@@ -94,6 +110,10 @@ class Cache:
 
     def version_file(self) -> Path:
         return self.root / "CACHE_VERSION"
+
+    def event_tables(self) -> list[str]:
+        """Event tables present in the cache."""
+        return sorted(p.stem for p in (self.root / "events").glob("*.parquet"))
 
     def require_current(self) -> None:
         """Raise unless the cache exists and matches CACHE_VERSION."""
@@ -136,12 +156,7 @@ def source(path=None, *, check: bool = True) -> Source:
     )
 
 
-def cache(path=None, *, create: bool = False) -> Cache:
-    """Locate the cache. Unlike `source`, returns a path whether or not it exists."""
-    root = Path(
-        path or os.environ.get(_ENV_CACHE) or Path.cwd() / "cache"
-    ).expanduser().resolve()
-    if create:
-        for sub in ("tracking", "ball", "events"):
-            (root / sub).mkdir(parents=True, exist_ok=True)
-    return Cache(root)
+def cache(path=None) -> Cache:
+    """Locate the cache. Unlike `source`, returns a layout whether or not it exists."""
+    root = Path(path or os.environ.get(_ENV_CACHE) or Path.cwd() / "cache")
+    return Cache(root.expanduser().resolve())

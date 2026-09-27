@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from acbkit.paths import SourceLayout
+from acbkit.paths import Source
 
 __all__ = ["SourceReport", "check_source"]
 
@@ -45,7 +45,7 @@ def is_pointer(path: Path) -> bool:
         return False
 
 
-def check_source(layout: SourceLayout, *, games: list[int] | None = None) -> SourceReport:
+def check_source(layout: Source, *, games: list[int] | None = None) -> SourceReport:
     """Inspect a checkout without loading it."""
     present = layout.game_ids()
     wanted = sorted(set(games) & set(present)) if games else present

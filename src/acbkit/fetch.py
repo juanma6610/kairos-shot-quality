@@ -15,11 +15,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from acbkit.paths import  Source, source_candidates
+from acbkit.paths import Source, source_candidates
 from acbkit.validate import check_source, is_pointer
 
-
-__all__ = ["fetch", "FetchError"]
+__all__ = ["FetchError", "fetch"]
 
 log = logging.getLogger(__name__)
 

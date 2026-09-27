@@ -1,0 +1,80 @@
+"""The mplbasketball bridge. Draws to the Agg backend; needs no dataset."""
+
+import matplotlib
+import polars as pl
+import pytest
+from mplbasketball.court_params import _get_court_params_in_desired_units
+
+from acbkit.court import FIBA
+from acbkit.viz import court, shot_chart, snapshot
+
+matplotlib.use("Agg")          # headless: never open a window in CI
+
+
+def _frame(**overrides) -> pl.DataFrame:
+    rows = {
+        "period": [1] * 4, "frameIdx": [7] * 4,
+        "side": ["home", "home", "away", "away"],
+        "jersey": ["9", "7", "4", "11"],
+        "x": [-30.0, -20.0, -31.0, -22.0],
+        "y": [2.0, -5.0, 1.0, -4.0],
+    }
+    return pl.DataFrame(rows | overrides)
+
+
+def _shots() -> pl.DataFrame:
+    return pl.DataFrame({
+        "location": [[-40.0, 1.0], [-25.0, 10.0], None],
+        "outcome": [True, False, True],
+    })
+
+
+def _points(ax) -> int:
+    """How many points the scatters put on the axes. The court draws none."""
+    return sum(len(c.get_offsets()) for c in ax.collections)
+
+
+# ------------------------------------------------------------------- court
+
+def test_mplbasketball_fiba_is_our_court():
+    """Our fitted geometry and theirs agree, so no transform is needed."""
+    params = _get_court_params_in_desired_units("fiba", "ft")
+    length, width = params["court_dims"]
+    assert (length, width) == (FIBA.length, FIBA.width)
+    their_hoop_x = -(length / 2 - params["hoop_distance_from_edge"])
+    assert abs(their_hoop_x - FIBA.hoop_x) < 0.02        # 0.015 ft, under a line
+
+
+def test_court_draws_nothing_but_the_court():
+    assert _points(court()) == 0
+
+
+def test_half_court_shows_the_attacking_end():
+    """Attack-normalised coordinates are negative x; the half view must hold them."""
+    lo, hi = court(half=True).get_xlim()
+    assert lo < FIBA.hoop_x < hi <= 1.0
+
+
+# -------------------------------------------------------------- shot chart
+
+def test_shot_chart_plots_made_and_missed_and_drops_null_locations():
+    ax = shot_chart(_shots())
+    assert _points(ax) == 2                               # the null row is gone
+    assert [t.get_text() for t in ax.legend().get_texts()] == ["made", "missed"]
+
+
+# ---------------------------------------------------------------- snapshot
+
+def test_snapshot_plots_every_player():
+    assert _points(snapshot(_frame())) == 4
+
+
+def test_snapshot_plots_the_ball_when_it_is_attached():
+    frame = _frame().with_columns(ballX=pl.lit(-38.0), ballY=pl.lit(0.5))
+    assert _points(snapshot(frame)) == 5                  # four players plus the ball
+
+
+def test_snapshot_refuses_a_span():
+    span = pl.concat([_frame(), _frame(frameIdx=[8] * 4)])
+    with pytest.raises(ValueError, match="one frame, got 2"):
+        snapshot(span)

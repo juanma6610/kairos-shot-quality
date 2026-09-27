@@ -3,6 +3,9 @@ cache/
 *.parquet
 .venv/
 CLAUDE.md
+ideas.md
+learn.md
+scratch.py
 
 
 # Python-generated files

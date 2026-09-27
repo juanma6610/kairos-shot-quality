@@ -1,0 +1,154 @@
+"""Event -> the tracking frames around it.
+
+* `window` takes *one* event and returns the frames spanning it, optionally
+  padded. Use it to inspect or draw a single play.
+* `windows` takes *many* events and returns the frames around each of them.
+  This is what builds a modelling table: one row per player per frame per event.
+
+`orient` puts either result into the attacking team's frame.
+"""
+
+from __future__ import annotations
+
+import polars as pl
+
+__all__ = ["FPS", "WindowError", "orient", "window", "windows"]
+
+#: Tracking frame rate, measured against `gameClock` across all ten games.
+FPS = 25
+
+
+class WindowError(ValueError):
+    """An event has no usable span."""
+
+
+def window(
+    tracking: pl.LazyFrame,
+    event: dict,
+    *,
+    before: float = 0.0,
+    after: float = 0.0,
+) -> pl.LazyFrame:
+    """The frames spanning one event, padded by `before`/`after` seconds.
+
+    Restricted to the event's own `gameId` when it carries one, so this is safe on
+    tracking pooled across games as well as on a single game's frames.
+    """
+    lo, hi = event["startFrame"], event["endFrame"]
+    if lo is None or hi is None:
+        raise WindowError(
+            f"{event.get('id', '<event>')!r} has no span: "
+            f"startFrame={lo}, endFrame={hi}. Incomplete passes never arrive.")
+    if lo > hi:
+        raise WindowError(
+            f"{event.get('id', '<event>')!r} spans backwards: {lo} > {hi}. "
+            f"Three chances ship this way; filter them or use the frames directly.")
+    frames = tracking.filter(
+        pl.col("period") == event["period"],
+        pl.col("frameIdx").is_between(lo - round(before * FPS), hi + round(after * FPS)),
+    )
+    # `frameIdx` restarts every period, so it only identifies a frame *within* a
+    # game. Handed pooled tracking, period and frameIdx alone match every game at
+    # once — one shot came back with frames from seven of them.
+    if event.get("gameId") is not None:
+        frames = frames.filter(pl.col("gameId") == event["gameId"])
+    return frames
+
+
+def windows(
+    tracking: pl.LazyFrame,
+    events: pl.DataFrame,
+    *,
+    before: float = 0.0,
+    after: float = 0.0,
+    frame: str = "startFrame",
+) -> pl.LazyFrame:
+    """The frames around N events: one row per player per frame per event.
+
+    Parameters
+    ----------
+    frame
+        Which frame of each event to centre on. `startFrame` is release for a
+        shot; `endFrame` is the catch for a pass.
+    before, after
+        Padding in **seconds** either side of that frame. The default of zero
+        gives a single snapshot per event, which is what the at-release features
+        need (`closestDefDist`, `contested`). Widen it for anything involving
+        motion — closing speed, shooter velocity, whether a defender was
+        recovering — which a single frame cannot express.
+
+    Notes
+    -----
+    `frameOffset` is always present: 0 at the event's own frame, negative
+    before it. Read it rather than assuming, because a window is **clipped by
+    the data**, not padded — an event near the start of a period, or one whose
+    padding reaches into dead-ball frames, comes back short and the join says
+    nothing about it. Differencing first-to-last without checking `frameOffset`
+    divides by an interval you did not get.
+
+    Besides `frameOffset`, the result carries `eventId` and `eventFrameIdx` — the
+    event's own centring frame, so `frameIdx - eventFrameIdx == frameOffset` and
+    neither has to be recovered by re-joining the events. Every other event column
+    is dropped; join it back on `eventId` if you need it.
+
+    `offTeamId` is present whenever either the events or the frames name an
+    attacking team, the event's taking precedence. Without it on either side the
+    result cannot be oriented and `orient` will refuse it.
+    """
+    lo, hi = -round(before * FPS), round(after * FPS)
+    has_event_offense = "offTeamId" in events.columns
+
+    event_keys = (events.lazy()
+                  .rename({"id": "eventId", frame: "eventFrameIdx"})
+                  .select(["eventId", "gameId", "period", "eventFrameIdx"] + (["offTeamId"] if has_event_offense else []))
+    )
+
+    if (lo, hi) == (0, 0):
+        expanded = event_keys.with_columns(
+            frameOffset=pl.lit(0, dtype=pl.Int32),
+            frameIdx=pl.col("eventFrameIdx"),
+        )
+    else:
+        offsets = pl.LazyFrame({"frameOffset": range(lo, hi + 1)},
+                               schema={"frameOffset": pl.Int32})
+        expanded = (
+            event_keys.join(offsets, how="cross")
+            .with_columns(frameIdx=pl.col("eventFrameIdx") + pl.col("frameOffset"))
+        )
+
+    joined = expanded.join(tracking, on=["gameId", "period", "frameIdx"], how="inner")
+   
+    if has_event_offense and "offTeamId_right" in joined.collect_schema().names():
+        joined = joined.with_columns(
+            offTeamId=pl.coalesce("offTeamId", "offTeamId_right")
+        ).drop("offTeamId_right")
+
+    return joined
+
+
+def orient(frames: pl.LazyFrame, signs: pl.DataFrame) -> pl.LazyFrame:
+    """Flip x and y into the attacking team's frame.
+
+    An event's coordinates are attack-normalised while tracking stays in the
+    camera's frame; the two differ by a sign that is constant per team per half.
+    `frames` must carry `offTeamId` — the attacking team, whose sign applies to
+    all ten players, not just its own five.
+    """
+    columns = frames.collect_schema().names()
+    if "offTeamId" not in columns:
+        raise WindowError(
+            "orient needs `offTeamId` to know which team is attacking; "
+            "join the event's offTeamId onto the frames first.")
+    signs = signs.lazy().select("gameId", "period", "sign", offTeamId="teamId")
+    # The ball is flipped with the players: it shares their frame, and half-oriented
+    # coordinates are worse than none. `ballZ` is height, not a court coordinate.
+    flip = [c for c in ("x", "y", "ballX", "ballY") if c in columns]
+    # Inner, not left: frames with a null `offTeamId` — the ~1.7% at period edges,
+    # before the first possession and after the last — belong to no possession and
+    # so have no oriented form. A left join would multiply them by a null sign and
+    # silently blank their coordinates.
+    return (frames.join(signs, on=["gameId", "period", "offTeamId"], how="inner")
+                  .with_columns(pl.col(c) * pl.col("sign") for c in flip))
+
+
+

@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from acbkit.convert import convert
+from acbkit.court import distance_to_hoop
 from acbkit.paths import Cache
 
 pytestmark = pytest.mark.integration
@@ -182,3 +183,24 @@ def test_tracking_extends_beyond_the_court(real_cache):
                 .collect())
     assert bounds["x"].item() > 50.0
     assert bounds["y"].item() > 30.0
+
+
+def test_distance_to_hoop_reproduces_the_shipped_shot_distance(real_cache):
+    """`shots.location` is attack-normalised, so ours must match `shots.distance`.
+
+    Measured: p99 residual 0.0000 ft over 1,433 located attempts. A regression here
+    means the hoop constant moved or the shipped coordinates changed convention.
+    """
+    shots = (pl.read_parquet(real_cache.events("shots"))
+               .filter(pl.col("location").is_not_null())
+               .with_columns(ours=distance_to_hoop(pl.col("location").list.get(0),
+                                                   pl.col("location").list.get(1))))
+    assert shots.height == 1433
+    residual = (shots["ours"] - shots["distance"]).abs()
+    assert residual.quantile(0.99) < 1e-4
+    assert residual.max() < 1e-3
+
+
+def test_shot_outcome_is_a_boolean(real_cache):
+    """The fixture once said the string "made"; the data says True/False."""
+    assert pl.read_parquet(real_cache.events("shots")).schema["outcome"] == pl.Boolean

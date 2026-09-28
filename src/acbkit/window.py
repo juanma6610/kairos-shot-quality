@@ -12,14 +12,53 @@ from __future__ import annotations
 
 import polars as pl
 
-__all__ = ["FPS", "WindowError", "orient", "window", "windows"]
+__all__ = ["FPS", "OVERTIME_SECONDS", "PERIOD_SECONDS", "WindowError",
+           "clock_seconds", "fill_attacking_team", "orient", "period_seconds",
+           "window", "windows"]
 
 #: Tracking frame rate, measured against `gameClock` across all ten games.
 FPS = 25
 
+#: What the game clock starts at. FIBA plays 10-minute quarters and 5-minute
+#: overtimes; the cache's maxima are exactly 600.0 and, in the one overtime, 298.0.
+PERIOD_SECONDS = 600.0
+OVERTIME_SECONDS = 300.0
+
 
 class WindowError(ValueError):
-    """An event has no usable span."""
+    """An event span or a clock reading cannot be used."""
+
+
+def period_seconds(period: int) -> float:
+    """What the clock starts at in `period`. Anything above the fourth is overtime."""
+    if period < 1:
+        raise WindowError(f"period {period} does not exist; periods start at 1.")
+    return PERIOD_SECONDS if period <= 4 else OVERTIME_SECONDS
+
+
+def clock_seconds(t: str | float) -> float:
+    """Game-clock seconds from `"m:ss"` as shown on the clock, or a plain number.
+
+    The dataset's `gameClock` counts down, so a reading is time *remaining* and
+    needs no conversion: `"2:30"` is 150.0, which is what both the broadcast and
+    the parquet say. Seconds may be fractional — the clock ticks in 1/25 s steps,
+    not whole seconds — so `"4:59.5"` is 299.5. A number passes straight through.
+
+    Raises
+    ------
+    WindowError
+        If a string is neither `"m:ss"` nor a bare number of seconds.
+    """
+    if not isinstance(t, str):
+        return float(t)
+    minutes, sep, seconds = t.partition(":")
+    try:
+        return int(minutes) * 60 + float(seconds) if sep else float(minutes)
+    except ValueError:
+        raise WindowError(
+            f"cannot read {t!r} as a game clock. Give \"m:ss\" as shown on the "
+            f"clock (\"2:30\"), or seconds remaining (150)."
+        ) from None
 
 
 def window(
@@ -126,6 +165,44 @@ def windows(
     return joined
 
 
+def fill_attacking_team(frames: pl.LazyFrame) -> pl.LazyFrame:
+    """Give possession-less frames the attacking team of the nearest possession.
+
+    About 1.7% of live frames — 144,960 of 8.3M — fall in no possession: the stretch
+    before a period's first and after its last, never a gap in between. `orient`
+    drops them, because a frame with no attacking team has no attack-normalised
+    form. This fills them in so they survive.
+
+    That is a **convention, not a recovery**. The sign depends only on
+    `(period, teamId)` and is constant for a whole period, so choosing a sign for
+    such a frame is choosing whose perspective to render it from, not recovering a
+    lost fact. The nearest possession in the same period is a defensible choice: the
+    frames after a period's last possession are its immediate aftermath — a median
+    0.3 s of clock, stretched by a stopped clock — and the ones before the first
+    are the tip-off of the possession about to start.
+
+    The fill is confined to `(gameId, period)`, so it can never reach across half
+    time, where the sign flips. Frames that already name a team are untouched.
+
+    Use it when the unit of analysis is the clock rather than the possession — a
+    last-second window, a period's court coverage. Do not use it to manufacture
+    possessions: `chances` and `possessions` say where play actually was.
+
+    **Fill before you filter.** The fill reaches for the nearest possession *in the
+    frames it is given*, so a window lying wholly inside a gap has nothing left to
+    reach for. Filling the final second of the fourth quarter after slicing it
+    recovers 4,330 of its 17,810 rows; filling first recovers all of them.
+    """
+    if "offTeamId" not in frames.collect_schema().names():
+        raise WindowError(
+            "fill_attacking_team needs an `offTeamId` column to fill; tracking "
+            "carries one from the cache.")
+    return (frames.sort("gameId", "period", "frameIdx")
+                  .with_columns(pl.col("offTeamId")
+                                  .forward_fill().backward_fill()
+                                  .over("gameId", "period")))
+
+
 def orient(frames: pl.LazyFrame, signs: pl.DataFrame) -> pl.LazyFrame:
     """Flip x and y into the attacking team's frame.
 
@@ -146,7 +223,8 @@ def orient(frames: pl.LazyFrame, signs: pl.DataFrame) -> pl.LazyFrame:
     # Inner, not left: frames with a null `offTeamId` — the ~1.7% at period edges,
     # before the first possession and after the last — belong to no possession and
     # so have no oriented form. A left join would multiply them by a null sign and
-    # silently blank their coordinates.
+    # silently blank their coordinates. `fill_attacking_team` keeps them, by
+    # convention rather than by fact.
     return (frames.join(signs, on=["gameId", "period", "offTeamId"], how="inner")
                   .with_columns(pl.col(c) * pl.col("sign") for c in flip))
 

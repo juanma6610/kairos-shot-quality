@@ -79,7 +79,11 @@ def _events(game_id: int) -> dict:
                 "location": [x * sign, y * sign], "region": "rim",
                 "shotClock": 20.0, "shooterId": shooter,
                 "offTeamId": team, "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM,
-                "three": False, "outcome": "made", "fouled": n % 2 == 0,
+                # `outcome` is a Boolean in the delivered data, not the string
+                # "made" — a fixture that says otherwise lets the fast suite pass
+                # against a schema reality does not have. Varied independently of
+                # `fouled` so the two can be told apart.
+                "three": False, "outcome": n < 2, "fouled": n % 2 == 0,
                 "distance": 5.0, "shotType": "layup", "contested": False,
                 "closestDefId": 201 if team == HOME_TEAM else 101,
                 "closestDefDist": 3.0,

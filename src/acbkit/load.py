@@ -15,7 +15,14 @@ import polars as pl
 
 from acbkit.paths import Cache
 from acbkit.paths import cache as locate_cache
-from acbkit.window import orient, window, windows
+from acbkit.window import (
+    WindowError,
+    clock_seconds,
+    orient,
+    period_seconds,
+    window,
+    windows,
+)
 
 __all__ = ["Aggregates", "Game", "Season", "Tracked", "load_game", "season"]
 
@@ -61,7 +68,6 @@ class Game:
         box scores exclude. See `field_goal_attempts` for the box-score subset.
         """
         return self.events("shots")
-
     @cached_property
     def field_goal_attempts(self) -> pl.DataFrame:
         """Shots under the FIBA box-score convention: `fouled` attempts removed."""
@@ -135,6 +141,46 @@ class Game:
         """
         return orient(
             windows(self.tracking, events, before=before, after=after, frame=frame),
+            self.signs,
+        )
+
+    def clock_window(self, period: int, start: str | float,
+                     end: str | float) -> pl.LazyFrame:
+        """Every frame of `period` between two clock readings, oriented.
+
+        `clock_window(3, "2:30", "1:10")` is the interval from 2:30 to 1:10
+        remaining in the third quarter. Readings are as shown on the clock — time
+        remaining — so `start` is the larger number; passing them the other way
+        round names the same interval and is accepted.
+
+        The frame count is not proportional to the interval. The clock stops on
+        27.5% of live frames and up to 1,745 frames share a single `gameClock`
+        value, so one clock second can be 25 frames or a few thousand.
+
+        Frames belonging to no possession cannot be oriented and are dropped, which
+        hits the edges of a period hard: 93% of frames in the last second of the
+        fourth quarter go, and 59% in the first. A clutch window ending at 0:00
+        comes back nearly empty. To keep those frames, orient them yourself over
+        `window.fill_attacking_team`, which hands each one the nearest possession's
+        team — a convention, and explicit at the call site for that reason:
+
+        >>> orient(fill_attacking_team(g.tracking).filter(...), g.signs)
+
+        Raises
+        ------
+        WindowError
+            If a reading is unparseable, or falls outside the period's clock —
+            600 s in a quarter, 300 s in an overtime.
+        """
+        lo, hi = sorted((clock_seconds(start), clock_seconds(end)))
+        limit = period_seconds(period)
+        if lo < 0.0 or hi > limit:
+            raise WindowError(
+                f"clock {start!r}..{end!r} reads {lo}..{hi} s, outside period "
+                f"{period}, whose clock runs 0..{limit:g} s.")
+        return orient(
+            self.tracking.filter(pl.col("period") == period,
+                                 pl.col("gameClock").is_between(lo, hi)),
             self.signs,
         )
 
@@ -236,10 +282,53 @@ class Tracked:
 
         `events` may mix games freely; both the window join and the sign join key
         on `gameId`, so neither crosses a game boundary.
-
         """
         return orient(
             windows(self.tracking, events, before=before, after=after, frame=frame),
+            self.signs,
+        )
+
+    def clock_window(self, period: int, start: str | float,
+                     end: str | float) -> pl.LazyFrame:
+        """Every frame of `period` between two clock readings, oriented.
+
+        Pooled: the same stretch of clock in all ten games at once, which is
+        what a clutch split needs. A clock reading means nothing across games on
+        its own, so `period` is required here too.
+
+        `clock_window(3, "2:30", "1:10")` is the interval from 2:30 to 1:10
+        remaining in the third quarter. Readings are as shown on the clock — time
+        remaining — so `start` is the larger number; passing them the other way
+        round names the same interval and is accepted.
+
+        The frame count is not proportional to the interval. The clock stops on
+        27.5% of live frames and up to 1,745 frames share a single `gameClock`
+        value, so one clock second can be 25 frames or a few thousand.
+
+        Frames belonging to no possession cannot be oriented and are dropped, which
+        hits the edges of a period hard: 93% of frames in the last second of the
+        fourth quarter go, and 59% in the first. A clutch window ending at 0:00
+        comes back nearly empty. To keep those frames, orient them yourself over
+        `window.fill_attacking_team`, which hands each one the nearest possession's
+        team — a convention, and explicit at the call site for that reason:
+
+        >>> orient(fill_attacking_team(g.tracking).filter(...), g.signs)
+
+        Raises
+        ------
+        WindowError
+            If a reading is unparseable, or falls outside the period's clock —
+            600 s in a quarter, 300 s in an overtime.
+        """
+        lo, hi = sorted((clock_seconds(start), clock_seconds(end)))
+        limit = period_seconds(period)
+        if lo < 0.0 or hi > limit:
+            raise WindowError(
+                f"clock {start!r}..{end!r} reads {lo}..{hi} s, outside period "
+                f"{period}, whose clock runs 0..{limit:g} s.")
+        return orient(
+            self.tracking.filter(pl.col("period") == period,
+                                 pl.col("gameClock").is_between(lo, hi)),
             self.signs,
         )
 

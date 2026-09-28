@@ -4,7 +4,18 @@ import polars as pl
 import pytest
 
 from acbkit.load import Game, Season
-from acbkit.window import FPS, WindowError, orient, window, windows
+from acbkit.window import (
+    FPS,
+    OVERTIME_SECONDS,
+    PERIOD_SECONDS,
+    WindowError,
+    clock_seconds,
+    fill_attacking_team,
+    orient,
+    period_seconds,
+    window,
+    windows,
+)
 from tests.conftest import AWAY_TEAM, GAME_IDS, HOME_TEAM, SIGNS, _xy
 
 N_PLAYERS = 4
@@ -234,3 +245,120 @@ def test_windows_support_differencing(game):
                      frames=pl.col("frameOffset").n_unique()))
     assert moved.height == game.shots.height * N_PLAYERS
     assert moved["dx"].abs().sum() > 0
+
+
+# ------------------------------------------------------------------- game clock
+
+@pytest.mark.parametrize(("given", "want"), [
+    ("2:30", 150.0),        # as shown on the clock: time remaining
+    ("1:10", 70.0),
+    ("10:00", PERIOD_SECONDS),
+    ("0:00", 0.0),
+    ("4:59.5", 299.5),      # the clock ticks in 1/25 s, so seconds are fractional
+    ("30", 30.0),           # no colon: already seconds
+    (150, 150.0),           # numbers pass through
+    (150.0, 150.0),
+])
+def test_clock_seconds_reads_the_clock(given, want):
+    assert clock_seconds(given) == want
+
+
+@pytest.mark.parametrize("given", ["2:3O", "", ":30", "2:30:00", "ten"])
+def test_clock_seconds_refuses_nonsense(given):
+    with pytest.raises(WindowError, match="game clock"):
+        clock_seconds(given)
+
+
+def test_period_seconds_knows_overtime():
+    assert [period_seconds(p) for p in (1, 2, 3, 4)] == [PERIOD_SECONDS] * 4
+    assert period_seconds(5) == period_seconds(6) == OVERTIME_SECONDS
+    with pytest.raises(WindowError, match="periods start at 1"):
+        period_seconds(0)
+
+
+def test_clock_window_returns_only_that_period_and_range(game):
+    """The mini clock is 600 - frameIdx, so the bounds pick known frames."""
+    out = game.clock_window(1, "10:00", 594).collect()
+    assert out["period"].unique().to_list() == [1]
+    assert out["gameClock"].min() >= 594.0
+    assert out["gameClock"].max() <= PERIOD_SECONDS
+
+
+def test_clock_window_ignores_the_order_of_its_bounds(game):
+    """Both spellings name the same interval; neither is wrong."""
+    down = game.clock_window(1, "10:00", 594).collect()
+    up = game.clock_window(1, 594, "10:00").collect()
+    assert down.equals(up)
+
+
+def test_clock_window_accepts_seconds_and_mmss_alike(game):
+    assert (game.clock_window(1, "10:00", 594).collect()
+            .equals(game.clock_window(1, 600, 594).collect()))
+
+
+def test_clock_window_drops_frames_with_no_possession(game):
+    """Frame 0 precedes the first possession, so orienting has to drop it."""
+    raw = game.tracking.filter(pl.col("period") == 1).collect()
+    assert raw.filter(pl.col("frameIdx") == 0)["offTeamId"].null_count() > 0
+    out = game.clock_window(1, "10:00", 594).collect()
+    assert 0 not in out["frameIdx"].to_list()
+
+
+@pytest.mark.parametrize(("period", "start", "end"), [
+    (1, "12:00", "1:10"),       # past a quarter's 600 s
+    (5, "7:00", "1:00"),        # past an overtime's 300 s
+    (1, "2:00", -1),            # below zero
+])
+def test_clock_window_refuses_readings_outside_the_period(game, period, start, end):
+    with pytest.raises(WindowError, match="outside period"):
+        game.clock_window(period, start, end)
+
+
+# --------------------------------------------------- filling the possession gaps
+
+def test_fill_attacking_team_leaves_no_gaps(game):
+    before = game.tracking.collect()
+    after = fill_attacking_team(game.tracking).collect()
+    assert before["offTeamId"].null_count() > 0
+    assert after["offTeamId"].null_count() == 0
+    assert after.height == before.height
+
+
+def test_fill_attacking_team_changes_nothing_already_known(game):
+    """Only the nulls move; a frame inside a possession keeps its own team."""
+    before = game.tracking.collect().sort("period", "frameIdx", "playerId")
+    after = fill_attacking_team(game.tracking).collect().sort("period", "frameIdx", "playerId")
+    known = before["offTeamId"].is_not_null()
+    assert (before.filter(known)["offTeamId"] == after.filter(known)["offTeamId"]).all()
+
+
+def test_fill_attacking_team_never_crosses_a_period(game):
+    """The sign flips at half time, so a fill that leaked across it would invert."""
+    after = fill_attacking_team(game.tracking).collect()
+    # frame 0 of each period precedes that period's first possession (HOME_TEAM),
+    # and period 1 ends on AWAY_TEAM — a leak would show up as AWAY in period 2.
+    for period in (1, 2):
+        opening = after.filter(pl.col("period") == period, pl.col("frameIdx") == 0)
+        assert opening["offTeamId"].unique().to_list() == [HOME_TEAM], period
+
+
+def test_fill_attacking_team_needs_the_column(game):
+    with pytest.raises(WindowError, match="offTeamId"):
+        fill_attacking_team(game.tracking.drop("offTeamId"))
+
+
+def test_filled_frames_survive_orienting(game):
+    """The whole point: orient drops the gaps, filling keeps them."""
+    dropped = orient(game.tracking, game.signs).collect()
+    kept = orient(fill_attacking_team(game.tracking), game.signs).collect()
+    assert kept.height > dropped.height
+    assert kept.height == game.tracking.collect().height
+
+
+def test_fill_before_filter_recovers_more_than_after(game):
+    """The gap has no possession inside it, so slicing first starves the fill."""
+    gap = pl.col("frameIdx") == 0          # precedes the period's first possession
+    fill_then_slice = fill_attacking_team(game.tracking).filter(gap).collect()
+    slice_then_fill = fill_attacking_team(game.tracking.filter(gap)).collect()
+    assert fill_then_slice["offTeamId"].null_count() == 0
+    assert slice_then_fill["offTeamId"].null_count() == slice_then_fill.height

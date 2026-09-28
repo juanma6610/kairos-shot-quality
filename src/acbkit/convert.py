@@ -21,17 +21,27 @@ SCHEMA = {"shotClock": F, "gameClock": F, "ball": BALL,
 CLOCKS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped"]
 
 def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
-    """Converts data into parquet schema"""
+    """Converts data into parquet schema, you can pass specific games to convert
+    or if not it converts all, force makes tracking get processed"""
     cache.ensure()
-    ids = games or source.game_ids()
+    # A cache built by another version is rebuilt whole: the mtime check below
+    # would otherwise keep its files and the stamp at the end would bless them.
+    try:
+        force = force or int(cache.version_file().read_text()) != CACHE_VERSION
+    except (OSError, ValueError):                         # no cache yet, or a bad stamp
+        force = True
+    all_ids =source.game_ids()
     # Events first: `_convert_tracking` reads `possessions` back out of the cache to
     # stamp each frame with the attacking team.
-    _convert_events(source, cache, ids)               # pooled, per table
-    for game_id in ids:
-       if force or _stale(cache.tracking(game_id), source.tracking(game_id)):
+    _convert_events(source, cache, all_ids)               # pooled, per table
+    for game_id in games or all_ids:
+        # Tracking depends on the events too: `offTeamId` comes from `possessions`.
+        out = cache.tracking(game_id)
+        if (force or _stale(out, source.tracking(game_id))
+                  or _stale(out, source.events(game_id))):
             _convert_tracking(source, cache, game_id)
-    _convert_meta(source, cache, ids)
-    _convert_aggregates(source, cache)
+    _convert_meta(source, cache, all_ids)
+    _convert_aggregates(source, cache, force=force)
     build_orientation(cache)
     cache.version_file().write_text(str(CACHE_VERSION))
 
@@ -219,12 +229,12 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
     rosters.sink_parquet(cache.rosters(), compression="zstd")
     players.sink_parquet(cache.players(), compression="zstd")
 
-def _convert_aggregates(source: Source, cache: Cache) -> None:
+def _convert_aggregates(source: Source, cache: Cache, *, force: bool = False) -> None:
     """Write the season aggregates (shots, drives, picks) as separate Parquet files.
     """
     for kind in ("shots", "drives", "picks"):
         out = cache.aggregates(kind)
-        if not _stale(out, source.aggregates(kind)):
+        if not force and not _stale(out, source.aggregates(kind)):
             continue
         pl.scan_csv(source.aggregates(kind)).sink_parquet(
             out, compression="zstd", statistics=True
@@ -248,3 +258,31 @@ def _clock_cols(game_id: int) -> dict[str, pl.Expr]:
         "shotClock": pl.col("shotClock").cast(pl.Float32),
         "gameClockStopped": pl.col("gameClockStopped"),
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Thin CLI: parse, call the library, print. `python -m acbkit.convert`."""
+    import argparse
+
+    from acbkit.paths import DataNotFoundError, cache, source
+
+    parser = argparse.ArgumentParser(description="Convert the ACB open dataset to Parquet.")
+    parser.add_argument("--source", help="opendata-basketball checkout; default: auto-locate")
+    parser.add_argument("--cache", help="cache directory; default: $ACBKIT_CACHE or ./cache")
+    parser.add_argument("--games", nargs="*", type=int)
+    parser.add_argument("--force", action="store_true", help="rewrite tracking even if fresh")
+    args = parser.parse_args(argv)
+
+    try:
+        src = source(args.source)
+    except DataNotFoundError as exc:
+        print(f"error: {exc}")
+        return 1
+    out = cache(args.cache)
+    convert(src, out, games=args.games, force=args.force)
+    print(out.root)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

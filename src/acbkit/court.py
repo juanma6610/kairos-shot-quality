@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["FIBA", "Court", "is_inside"]
+__all__ = ["FIBA", "Court", "distance_to_hoop", "is_inside"]
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,7 @@ class Court:
     hoop_x: float
     hoop_y: float
     three_point_radius: float
-    corner_three_x: float
+    corner_three_y: float
 
     @property
     def x_limit(self) -> float:
@@ -39,8 +39,19 @@ FIBA = Court(
     hoop_x=-40.75,
     hoop_y=0.0,
     three_point_radius=22.146,
-    corner_three_x=21.65,
+    corner_three_y=21.65,
 )
+
+def distance_to_hoop(x: float, y: float, court: Court = FIBA) -> float:
+    """Euclidean distance from `(x, y)` to the hoop, in feet.
+
+
+    Coordinates must be **attack-normalised**. The hoop is fixed at negative x, so
+    on raw camera-frame tracking half the possessions are at the other end and this
+    measures to the wrong basket.
+
+    """
+    return ((x - court.hoop_x) ** 2 + (y - court.hoop_y) ** 2) ** 0.5
 
 
 def is_inside(x: float, y: float, court: Court = FIBA, *, margin: float = 0.0) -> bool:

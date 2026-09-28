@@ -11,11 +11,11 @@ predError goes negative — 1.5% of ball frames, 1.9% of player frames, down to 
 
 ## Built on
 
-- [mplbasketball](https://github.com/mlsedigital/mplbasketball) (MIT) — FIBA court
-  drawing. Its court geometry matches the SkillCorner ACB coordinate system to
-  within 0.02 ft, verified in `tests/test_court_alignment.py`.
-- [floodlight](https://floodlight.readthedocs.io) (MIT) — sport-agnostic spatial
+- [mplbasketball](https://github.com/mlsedigital/mplbasketball) (MIT).
+- Drew inspiration from [floodlight](https://floodlight.readthedocs.io) (MIT) — spatial
   models: nearest-opponent distance, discrete Voronoi space control, convex hull.
+- Maybe use https://github.com/SkillCorner/skillcornerviz/tree/master for visuals in the presentation
+- Drew inspiration from https://unravelsports.readthedocs.io/en/latest/ 
 - polars, pyarrow, numpy, scipy, matplotlib.
 
 Data: SkillCorner Liga ACB 2025/26 open data, (c) SkillCorner, used under the

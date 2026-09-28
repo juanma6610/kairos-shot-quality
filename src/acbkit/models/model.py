@@ -1,19 +1,71 @@
-"""Various space and tracking moments models such as 
-NearestOpponents
-Hungarian matchup
+"""Base class for the models: frames in, a measurement out.
+
+A model is arithmetic over tracking frames plus the parameters that arithmetic
+needs. `Model` holds the frames and, at construction, checks they can carry it —
+so a missing column or an unoriented window fails where the mistake was made,
+not fifty lines into a Voronoi.
+
+Subclass it, declare the columns you read in `requires`, and put the arithmetic
+in a method. Listing `sign` in `requires` is how a model says it needs
+attack-normalised coordinates.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cached_property
-from acbkit.paths import Cache
+from typing import ClassVar
+
+import polars as pl
+
+__all__ = ["Model", "ModelError"]
+
+
+class ModelError(ValueError):
+    """These frames cannot carry this model."""
 
 
 @dataclass(frozen=True)
 class Model:
-    """Base class for all the models. It takes ....
-    The initial check for the model is that the tracking frames are correctly oriented??
-    but i havent yet passed the frames as input mmmm
+    """Validated tracking frames, ready for one model's arithmetic.
+
+    Parameters
+    ----------
+    frames
+        Tracking, lazy. Anything from a handle — `game.event_windows`,
+        `game.clock_window`, `season.tracked.event_windows` — already arrives
+        oriented and carries every column below.
+
+    Notes
+    -----
+    The check is on the **schema**, not the data, which is what keeps it honest
+    and free. `orient` leaves a `sign` column behind, so its presence is a fact
+    about the frames rather than an inference from them; `collect_schema()`
+    reads parquet metadata and no rows, so a model over ten games costs the same
+    to validate as one over ten frames.
+
     """
 
-    cache: Cache = field(repr=False)
+    frames: pl.LazyFrame = field(repr=False)
+
+    #: Columns the subclass reads. Include `sign` to require oriented frames.
+    requires: ClassVar[tuple[str, ...]] = ("gameId", "period", "frameIdx", "playerId")
+
+    def __post_init__(self) -> None:
+        missing = [c for c in self.requires if c not in self.columns]
+        if "sign" in missing:
+            raise ModelError(
+                f"{type(self).__name__} needs attack-normalised coordinates, and "
+                f"these frames carry no `sign`, so they have not been oriented. "
+                f"Handle methods orient for you — game.event_windows(...), "
+                f"game.clock_window(...) — or call "
+                f"acbkit.window.orient(frames, game.signs) yourself.")
+        if missing:
+            raise ModelError(
+                f"{type(self).__name__} needs {missing}, which these frames do not "
+                f"have. Got: {self.columns}")
+
+    @cached_property
+    def columns(self) -> list[str]:
+        """The frames' column names, read from metadata without touching a row."""
+        return self.frames.collect_schema().names()

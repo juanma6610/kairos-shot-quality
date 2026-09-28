@@ -1,10 +1,14 @@
 """`convert()` against the miniature source — no dataset needed."""
 
+import os
+import shutil
+from pathlib import Path
+
 import polars as pl
 import pytest
 
 from acbkit.convert import _stale, convert
-from acbkit.paths import CACHE_VERSION, Cache
+from acbkit.paths import CACHE_VERSION, Cache, Source
 from tests.conftest import (
     AWAY_PLAYERS,
     DEAD_FRAMES,
@@ -169,6 +173,41 @@ def test_force_rewrites_tracking(mini, tmp_path):
     stamp = cache.tracking(GAME_IDS[0]).stat().st_mtime_ns
     convert(mini, cache, force=True)
     assert cache.tracking(GAME_IDS[0]).stat().st_mtime_ns != stamp
+
+
+def test_an_old_cache_version_rebuilds_tracking(mini, tmp_path):
+    """A bump must not be blessed by the stamp while fresh-looking files survive."""
+    cache = Cache(tmp_path)
+    convert(mini, cache)
+    stamp = cache.tracking(GAME_IDS[0]).stat().st_mtime_ns
+    cache.version_file().write_text(str(CACHE_VERSION - 1))
+    convert(mini, cache)                                # no force
+    assert cache.tracking(GAME_IDS[0]).stat().st_mtime_ns != stamp
+    assert cache.version_file().read_text() == str(CACHE_VERSION)
+
+
+def test_newer_events_rebuild_that_games_tracking(mini, tmp_path):
+    """`offTeamId` comes from `possessions`, so tracking is stale when events change."""
+    src = Source(Path(shutil.copytree(mini.root, tmp_path / "src")))
+    cache = Cache(tmp_path / "cache")
+    convert(src, cache)
+    touched, untouched = (cache.tracking(g) for g in GAME_IDS)
+    stamps = touched.stat().st_mtime_ns, untouched.stat().st_mtime_ns
+    later = touched.stat().st_mtime + 10
+    os.utime(src.events(GAME_IDS[0]), (later, later))
+    convert(src, cache)
+    assert touched.stat().st_mtime_ns != stamps[0]
+    assert untouched.stat().st_mtime_ns == stamps[1]
+
+
+def test_converting_a_subset_keeps_every_game(mini, tmp_path):
+    """Pooled tables are rebuilt from all games; `games=` only limits tracking."""
+    cache = Cache(tmp_path)
+    convert(mini, cache)
+    convert(mini, cache, games=[GAME_IDS[0]])
+    assert pl.read_parquet(cache.events("shots"))["gameId"].n_unique() == len(GAME_IDS)
+    assert pl.read_parquet(cache.games()).height == len(GAME_IDS)
+    assert pl.read_parquet(cache.orientation())["gameId"].n_unique() == len(GAME_IDS)
 
 
 # ------------------------------------------------------ frame normalisation

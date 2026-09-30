@@ -204,3 +204,76 @@ def test_distance_to_hoop_reproduces_the_shipped_shot_distance(real_cache):
 def test_shot_outcome_is_a_boolean(real_cache):
     """The fixture once said the string "made"; the data says True/False."""
     assert pl.read_parquet(real_cache.events("shots")).schema["outcome"] == pl.Boolean
+
+
+def test_computed_speed_reproduces_skillcorners(real_cache):
+    """Our speed and SkillCorner's `speed` agree: RMSE 0.040 ft/s over the ten
+    games, median ratio 1.000 (measured with K_VELOCITY = 3). Both come from the
+    same smoothed positions, so this checks units and differencing, not physics."""
+    from acbkit.load import Season
+    from acbkit.models.kinematics import Kinematics
+
+    v = (Kinematics(Season(real_cache).tracked.tracking).velocity()
+         .select("speed", "trackedSpeed").drop_nulls().collect())
+    assert v.height > 6_000_000                        # ~78% of 8.3M frames survive masking
+    rmse = ((v["trackedSpeed"] - v["speed"]) ** 2).mean() ** 0.5
+    assert rmse < 0.05
+    moving = v.filter(pl.col("speed") > 3)
+    assert (moving["trackedSpeed"] / moving["speed"]).median() == pytest.approx(1.0, abs=0.005)
+
+
+def test_high_intensity_effort_counts(real_cache):
+    """At 3 m/s^2 for >= 5 frames: 12,816 accelerations and 9,512 decelerations
+    over the ten games. A change here means the masking, the ks or the effort
+    constants changed — rerun `scripts/sweep_kinematics.py` and update the
+    comments in `acbkit.models.kinematics`."""
+    from acbkit.load import Season
+    from acbkit.models.kinematics import Kinematics
+
+    k = Kinematics(Season(real_cache).tracked.tracking)
+    assert k.accelerations().collect().height == 12_816
+    assert k.decelerations().collect().height == 9_512
+
+
+def test_change_of_direction_count_and_balance(real_cache):
+    """3 m/s^2 sideways above 1 m/s for >= 5 frames: 15,104 over the ten games,
+    50.9% of them turning left — a sign error would skew the split."""
+    from acbkit.load import Season
+    from acbkit.models.kinematics import Kinematics
+
+    cod = Kinematics(Season(real_cache).tracked.tracking).changes_of_direction().collect()
+    assert cod.height == 15_104
+    assert (cod["headingChange"] > 0).mean() == pytest.approx(0.509, abs=0.01)
+
+
+def test_speed_profile_and_zone_shares(real_cache):
+    """Quarter maxima, 0.52 s peaks: 202 players, 24 without an SD; for the rest
+    94.4% of time is standing-walking-jogging and 0.24% sprint."""
+    from acbkit.load import Season
+    from acbkit.models.kinematics import Kinematics
+
+    k = Kinematics(Season(real_cache).tracked.tracking)
+    prof = k.speed_profile()
+    assert prof.height == 202 and prof["SD"].null_count() == 24
+    z = k.speed_zones(prof).collect().drop_nulls("zone")
+    share = z.group_by("zone").agg(pl.col("seconds").sum() / z["seconds"].sum())
+    share = dict(share.rows())
+    assert share["standing-walking-jogging"] == pytest.approx(0.9436, abs=0.001)
+    assert share["sprint"] == pytest.approx(0.0024, abs=0.0005)
+
+
+def test_summary_minutes_and_load(real_cache):
+    """Over the ten games: 5,531 court, 3,941 playing (10 games x 40 min x 10
+    players, plus one overtime) and 3,320 observed playing player-minutes.
+    Player-games with >= 10 playing minutes: median 113 m and 0.307 PlayerLoad2D
+    per playing minute."""
+    from acbkit.load import Season
+    from acbkit.models.kinematics import Kinematics
+
+    s = Kinematics(Season(real_cache).tracked.tracking).summary().collect()
+    assert s["courtMinutes"].sum() == pytest.approx(5531.4, abs=0.5)
+    assert s["playingMinutes"].sum() == pytest.approx(3940.7, abs=0.5)
+    assert s["observedPlayingMinutes"].sum() == pytest.approx(3320.2, abs=0.5)
+    regulars = s.filter(pl.col("playingMinutes") >= 10)
+    assert regulars["distancePerMin"].median() * 0.3048 == pytest.approx(113.1, abs=0.2)
+    assert regulars["playerLoad2DPerMin"].median() == pytest.approx(0.307, abs=0.002)

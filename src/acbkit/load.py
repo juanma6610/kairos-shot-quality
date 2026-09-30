@@ -225,8 +225,7 @@ class Tracked:
     pass, so a modelling table is built once instead of looped over games and
     concatenated. 
 
-    Events are eager — all 20 tables together are 72k rows. `tracking` stays lazy
-    at 8.3M player rows.
+    Events are eager. `tracking` stays lazy.
     """
 
     cache: Cache = field(repr=False)

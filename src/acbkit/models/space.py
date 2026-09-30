@@ -1,0 +1,1 @@
+"Voronoi, convex hull, nearest teamate, nearest opponent, centroid model "

@@ -15,7 +15,7 @@ __all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "C
            "in_restricted_area", "is_corner", "is_inside", "is_middle", "is_three"]
 
 
-#: Feet per metre. The data is in feet; FIBA rules and sport science are in metres.
+#: Feet per metre. The data is in feet.
 FT_PER_M = 1 / 0.3048
 
 

@@ -18,8 +18,8 @@ PLAYER = pl.Struct({"xyz": pl.List(F), "speed": F, "jersey": pl.String,
 SCHEMA = {"shotClock": F, "gameClock": F, "ball": BALL,
           "homePlayers": pl.List(PLAYER), "awayPlayers": pl.List(PLAYER)}
 
-CLOCKS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped",
-          "inPlay"]
+FRAME_COLUMNS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped",
+          "inPlay", "offTeamId", "ballHandlerId", "ballDefenderId"]
 
 def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
     """Converts data into parquet schema, you can pass specific games to convert
@@ -36,7 +36,8 @@ def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
     # stamp each frame with the attacking team.
     _convert_events(source, cache, all_ids)               # pooled, per table
     for game_id in games or all_ids:
-        # Tracking depends on the events too: `offTeamId` comes from `possessions`.
+        # Tracking depends on the events too: `offTeamId` comes from `possessions`,
+        # `ballHandlerId` from `touches`.
         out = cache.tracking(game_id)
         if (force or _stale(out, source.tracking(game_id))
                   or _stale(out, source.events(game_id))):
@@ -55,8 +56,17 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     """
     live = (pl.scan_ndjson(source.tracking(game_id), schema_overrides=SCHEMA)
               .filter(pl.col("homePlayers").list.len() > 0)) #Remove dead ball situations
+    # Facts about a frame, the same for all ten players and the ball: stamped once
+    # per frame, before the players are split out, so both tables carry them.
+    live = live.with_columns(period=pl.col("period").cast(pl.Int8),
+                             frameIdx=pl.col("frameIdx").cast(pl.Int32))
     live = _with_in_play(live)
-    clocks = _clock_cols(game_id)
+    live = _with_attacking_team(live, cache, game_id)
+    live = _with_ball_handler(live, cache, game_id)
+    # Parsed and stamped once, then shared: two sinks over the lazy plan would
+    # each re-read the JSON and redo every join.
+    live = live.sort("period", "frameIdx").collect().lazy()
+    frame = _frame_columns(game_id)
     # `side` is home/away; `teamId` is what events speak in. Carrying both makes
     # a tracking row self-describing, so nothing downstream needs the roster to
     # tell offence from defence.
@@ -64,13 +74,13 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     home_id, away_id = meta["homeTeam"]["teamId"], meta["awayTeam"]["teamId"]
  
     players = (
-        live.unpivot(index=CLOCKS, on=["homePlayers", "awayPlayers"],
+        live.unpivot(index=FRAME_COLUMNS, on=["homePlayers", "awayPlayers"],
                      variable_name="side", value_name="p")
             .with_columns(side=pl.col("side").str.replace("Players", ""))
             .explode("p")
             .unnest("p")
             .select(
-                **clocks,
+                **frame,
                 side=pl.col("side").cast(pl.Categorical),
                 teamId=pl.when(pl.col("side") == "home")
                          .then(pl.lit(home_id)).otherwise(pl.lit(away_id))
@@ -85,22 +95,54 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
             )
             .sort("period", "frameIdx", "side", "playerId")
     )
-    players = _with_attacking_team(players, cache, game_id)
  
+    b = pl.col("ball").struct.field
     ball = live.select(
-        **clocks,
-        x=pl.col("ball").struct.field("xyz").list.get(0).cast(pl.Float32),
-        y=pl.col("ball").struct.field("xyz").list.get(1).cast(pl.Float32),
-        z=pl.col("ball").struct.field("xyz").list.get(2).cast(pl.Float32),
-        speed=pl.col("ball").struct.field("speed").cast(pl.Float32),
-        isDetected=pl.col("ball").struct.field("isDetected").cast(pl.Boolean),
-        predError=pl.col("ball").struct.field("predError").cast(pl.Float32),
+        **frame,
+        x=b("xyz").list.get(0).cast(pl.Float32),
+        y=b("xyz").list.get(1).cast(pl.Float32),
+        z=b("xyz").list.get(2).cast(pl.Float32),
+        speed=b("speed").cast(pl.Float32),
+        isDetected=b("isDetected").cast(pl.Boolean),
+        predError=b("predError").cast(pl.Float32),
     ).sort("period", "frameIdx")
  
     players.sink_parquet(cache.tracking(game_id), compression="zstd", statistics=True)
     ball.sink_parquet(cache.ball(game_id), compression="zstd", statistics=True)
 
-def _with_attacking_team(players: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
+    """Add `inPlay`: the game clock ticked into this frame, so the ball is live.
+
+    One frame, one answer, for all ten players and the ball. The clock stops at
+    every whistle. Callers keep play with `filter("inPlay")`.
+    The first frame after a gap has no tick to read, so it is not in play.
+    """
+    return (frames.sort("period", "frameIdx")
+                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0)
+                                        & (pl.col("frameIdx").diff() == 1))
+                                       .over("period").fill_null(False)))
+
+def _stamp_event_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str) -> pl.LazyFrame:
+    """Label each frame with the event span it falls in, null where it falls in none.
+
+    `spans` carries `period`, `startFrame`, `endFrame` and the columns to stamp.
+    An as-of join backwards on `startFrame` finds the latest span to start at or
+    before the frame; `closed` says whether its `endFrame` belongs to it — "left"
+    when spans abut and `endFrame` is the next one's start, "both" when it is the
+    last frame of the span.
+    """
+    end = pl.col("endFrame")
+    inside = pl.col("frameIdx") < end if closed == "left" else pl.col("frameIdx") <= end
+    values = [c for c in spans.collect_schema().names()
+              if c not in ("period", "startFrame", "endFrame")]
+    return (frames.sort("frameIdx")
+                  .join_asof(spans.sort("startFrame"), left_on="frameIdx",
+                             right_on="startFrame", by="period", strategy="backward")
+                  .with_columns(pl.when(inside).then(pl.col(c)).alias(c) for c in values)
+                  .drop("startFrame", "endFrame"))
+
+
+def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
     """Add `offTeamId`: which team was attacking on each frame, null where none was.
 
     Orientation is a property of a possession, not of a frame, so the sign can only
@@ -109,26 +151,39 @@ def _with_attacking_team(players: pl.LazyFrame, cache: Cache, game_id: int) -> p
     windowed.
 
     Possessions are contiguous within a period and `endFrame` is the next
-    possession's `startFrame`, so the interval is half-open: an `asof` join
-    backwards on `startFrame` awards a boundary frame to the possession that
-    begins there, and anything at or past `endFrame` falls outside. Roughly 3% of
-    live frames come back null — before a period's first possession and after its
-    last, where no team is attacking.
+    possession's `startFrame`, so the span is half-open: a boundary frame belongs
+    to the possession that begins there. Frames before a period's first
+    possession and after its last come back null — no team is attacking.
     """
     possessions = (pl.scan_parquet(cache.events("possessions"))
                      .filter(pl.col("gameId") == game_id)
                      .select(period=pl.col("period").cast(pl.Int8),
                              startFrame=pl.col("startFrame").cast(pl.Int32),
                              endFrame=pl.col("endFrame").cast(pl.Int32),
-                             offTeamId=pl.col("offTeamId").cast(pl.Int32))
-                     .sort("startFrame"))
-    return (players.sort("frameIdx")
-                   .join_asof(possessions, left_on="frameIdx", right_on="startFrame",
-                              by="period", strategy="backward")
-                   .with_columns(offTeamId=pl.when(pl.col("frameIdx") < pl.col("endFrame"))
-                                             .then("offTeamId"))
-                   .drop("startFrame", "endFrame")
-                   .sort("period", "frameIdx", "side", "playerId"))
+                             offTeamId=pl.col("offTeamId").cast(pl.Int32)))
+    return _stamp_event_spans(frames, possessions, closed="left")
+
+
+def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+    """Add `ballHandlerId` and `ballDefenderId`: who held the ball, and who guarded
+    them, on each frame — null while the ball is in the air.
+
+    From SkillCorner's `touches`, not from the player nearest the ball: the ball
+    is never detected, the nearest player is the named holder on only 92.3% of
+    held frames, and no distance separates held from in flight (p90 3.2 ft held,
+    median 3.3 ft in the air). Touches never overlap and a touch's `endFrame` is
+    its last held frame — ten start and end on the same frame — so the span is
+    closed. They cover 80.1% of in-play frames; the rest are passes, shots and
+    rebounds, where nobody holds the ball.
+    """
+    touches = (pl.scan_parquet(cache.events("touches"))
+                 .filter(pl.col("gameId") == game_id)
+                 .select(period=pl.col("period").cast(pl.Int8),
+                         startFrame=pl.col("startFrame").cast(pl.Int32),
+                         endFrame=pl.col("endFrame").cast(pl.Int32),
+                         ballHandlerId=pl.col("playerId").cast(pl.Int32),
+                         ballDefenderId=pl.col("defenderId").cast(pl.Int32)))
+    return _stamp_event_spans(frames, touches, closed="both")
 
 
 def _convert_events(source: Source, cache: Cache, ids:list[int])-> None:
@@ -249,8 +304,9 @@ def _stale(cache_path: Path, source_path: Path) -> bool:
             or cache_path.stat().st_mtime < source_path.stat().st_mtime)
 
 
-def _clock_cols(game_id: int) -> dict[str, pl.Expr]:
-    """The columns both tracking tables share."""
+def _frame_columns(game_id: int) -> dict[str, pl.Expr]:
+    """One value per frame, shared by every row of it: identity, clocks and the
+    stamped frame facts. Both tracking tables carry them."""
     return {
         "gameId": pl.lit(game_id, dtype=pl.Int32),
         "period": pl.col("period").cast(pl.Int8),
@@ -260,20 +316,11 @@ def _clock_cols(game_id: int) -> dict[str, pl.Expr]:
         "shotClock": pl.col("shotClock").cast(pl.Float32),
         "gameClockStopped": pl.col("gameClockStopped"),
         "inPlay": pl.col("inPlay"),
+        "offTeamId": pl.col("offTeamId"),
+        "ballHandlerId": pl.col("ballHandlerId"),
+        "ballDefenderId": pl.col("ballDefenderId"),
     }
 
-
-def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
-    """Add `inPlay`: the game clock ticked into this frame, so the ball is live.
-
-    One frame, one answer, for all ten players and the ball. The clock stops at
-    every whistle. Callers keep play with `filter("inPlay")`.
-    The first frame after a gap has no tick to read, so it is not in play.
-    """
-    return (frames.sort("period", "frameIdx")
-                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0)
-                                        & (pl.col("frameIdx").diff() == 1))
-                                       .over("period").fill_null(False)))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -88,6 +88,9 @@ class Space(Model):
                 .unnest("hull")
                 .drop("x", "y"))
 
+    def passing_lane(self) -> pl.LazyFrame:
+        """" """
+
     # -------------------------------------------------- where each player is
 
     def player_zones(self) -> pl.LazyFrame:

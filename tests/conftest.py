@@ -143,7 +143,20 @@ def _events(game_id: int) -> dict:
             ((1, 4, HOME_TEAM), (4, 7, AWAY_TEAM)))
     ]
 
-    return {"shots": shots, "picks": picks, "closeouts": closeouts,
+    # Touches inside the possessions: home's 101 holds frames 1-3 (guarded by 201),
+    # away's 201 holds 5-6 (guarded by 101). Frame 4 is the ball in the air, frames
+    # 0 and 7 lie outside any possession. `endFrame` is the last frame held.
+    touches = [
+        {"id": f"touch-{game_id}-{period}-{i}", "gameId": game_id, "season": "2025-2026",
+         "period": period, "startFrame": start, "endFrame": end,
+         "playerId": holder, "defenderId": defender,
+         "offTeamId": team, "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM}
+        for period in PERIODS
+        for i, (start, end, holder, defender, team) in enumerate(
+            ((1, 3, 101, 201, HOME_TEAM), (5, 6, 201, 101, AWAY_TEAM)))
+    ]
+
+    return {"shots": shots, "picks": picks, "closeouts": closeouts, "touches": touches,
             "passes": passes, "chance_players": chance_players,
             "possessions": possessions,
             "timeouts": []}   # empty table on purpose

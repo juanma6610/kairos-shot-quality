@@ -88,7 +88,7 @@ def test_events_are_pooled_across_games(mini_cache):
 def test_empty_event_tables_are_skipped(mini_cache):
     assert "timeouts" not in mini_cache.event_tables()  # every game had zero
     assert set(mini_cache.event_tables()) == {
-        "shots", "picks", "closeouts", "passes", "chance_players", "possessions"}
+        "shots", "picks", "closeouts", "passes", "chance_players", "possessions", "touches"}
 
 
 def test_event_ids_are_globally_unique(mini_cache):
@@ -291,3 +291,38 @@ def test_a_stopped_clock_or_a_gap_is_not_play():
     got = _with_in_play(frames).collect()["inPlay"].to_list()
     #           first   tick   stopped  tick   after gap  tick
     assert got == [False, True, False,   True,  False,     True]
+
+
+# ------------------------------------------------- frame facts from events
+
+def _frame_facts(mini_cache, table):
+    path = mini_cache.tracking(GAME_IDS[0]) if table == "tracking" else mini_cache.ball(GAME_IDS[0])
+    return (pl.read_parquet(path).filter(pl.col("period") == 1)
+              .select("frameIdx", "offTeamId", "ballHandlerId", "ballDefenderId")
+              .unique().sort("frameIdx"))
+
+
+def test_ball_handler_comes_from_touches_and_is_null_in_the_air(mini_cache):
+    f = _frame_facts(mini_cache, "ball")
+    assert f["ballHandlerId"].to_list() == [None, 101, 101, 101, None, 201, 201, None]
+    assert f["ballDefenderId"].to_list() == [None, 201, 201, 201, None, 101, 101, None]
+
+
+def test_the_attacking_team_is_half_open_and_the_touch_is_closed(mini_cache):
+    """Possession 1-4 hands frame 4 to the next possession; touch 1-3 keeps frame 3."""
+    f = _frame_facts(mini_cache, "ball")
+    assert f["offTeamId"].to_list() == [None, 1, 1, 1, 2, 2, 2, None]
+
+
+def test_players_and_ball_carry_the_same_frame_facts(mini_cache):
+    assert _frame_facts(mini_cache, "tracking").equals(_frame_facts(mini_cache, "ball"))
+
+
+def test_stamp_event_spans_honours_its_boundary():
+    from acbkit.convert import _stamp_event_spans
+
+    frames = pl.LazyFrame({"period": [1] * 5, "frameIdx": [0, 1, 2, 3, 4]})
+    spans = pl.LazyFrame({"period": [1], "startFrame": [1], "endFrame": [3], "v": [7]})
+    got = lambda closed: _stamp_event_spans(frames, spans, closed=closed).sort("frameIdx").collect()["v"].to_list()
+    assert got("left") == [None, 7, 7, None, None]
+    assert got("both") == [None, 7, 7, 7, None]

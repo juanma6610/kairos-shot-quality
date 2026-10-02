@@ -296,3 +296,21 @@ def test_the_clock_is_stopped_on_29_percent_of_court_frames(real_cache):
     frames have the clock stopped — free throws, fouls, timeouts, set-ups."""
     stopped = 1 - pl.scan_parquet(real_cache.ball_all()).select(pl.col("inPlay").mean()).collect().item()
     assert stopped == pytest.approx(0.288, abs=0.001)
+
+
+def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache):
+    """`ballHandlerId`, stamped from `touches`, names a holder on 80.1% of in-play
+    frames — the rest is the ball in the air — and that holder is the player
+    nearest the (extrapolated) ball on 92.3% of them."""
+    from acbkit.load import Season
+
+    tr = Season(real_cache).tracked
+    held = tr.ball.filter("inPlay").select(pl.col("ballHandlerId").is_not_null().mean()).collect().item()
+    assert held == pytest.approx(0.801, abs=0.001)
+    k = ["gameId", "period", "frameIdx"]
+    f = (tr.tracking.filter("inPlay", pl.col("ballHandlerId").is_not_null())
+         .with_columns(d=(pl.col("x") - pl.col("ballX")) ** 2 + (pl.col("y") - pl.col("ballY")) ** 2)
+         .sort("d").group_by(k)
+         .agg(nearest=pl.col("playerId").first(), handler=pl.col("ballHandlerId").first())
+         .collect())
+    assert (f["nearest"] == f["handler"]).mean() == pytest.approx(0.923, abs=0.001)

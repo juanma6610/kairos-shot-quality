@@ -40,9 +40,9 @@ def _table_of(cache: Cache, event_id: str) -> str:
     """The table an event id belongs to. Ids are ``{type}-{gameId}-{period}-{n}``."""
     head = event_id.split("-", 1)[0]
     tables = cache.event_tables()
-    for candidate in (head + "s", head + "es", head):   # pass->passes, touch->touches
-        if candidate in tables:
-            return candidate
+    for typeAction in (head + "s", head + "es", head):   # pass->passes, touch->touches
+        if typeAction in tables:
+            return typeAction
     raise KeyError(f"unknown event id {event_id!r}. Tables: {tables}")
 
 
@@ -68,6 +68,7 @@ class Game:
         box scores exclude. See `field_goal_attempts` for the box-score subset.
         """
         return self.events("shots")
+    
     @cached_property
     def field_goal_attempts(self) -> pl.DataFrame:
         """Shots under the FIBA box-score convention: `fouled` attempts removed."""

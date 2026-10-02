@@ -266,3 +266,28 @@ def test_a_dimension_table_gets_no_span(mini_cache):
     assert not set(SPAN) & set(cols)
 
 
+
+
+# ------------------------------------------------------------------ in play
+
+def test_in_play_is_stamped_once_per_frame(mini_cache):
+    """The fixture clock runs every frame, so only each period's first live frame
+    — with no tick before it — is out of play; players and ball agree."""
+    players = pl.read_parquet(mini_cache.tracking(GAME_IDS[0]))
+    ball = pl.read_parquet(mini_cache.ball(GAME_IDS[0]))
+    assert players.schema["inPlay"] == pl.Boolean
+    per_frame = players.group_by("period", "frameIdx").agg(pl.col("inPlay").n_unique())
+    assert per_frame["inPlay"].max() == 1                       # one answer for all players
+    assert ball.filter(~pl.col("inPlay"))["frameIdx"].unique().to_list() == [0]
+    assert ball.select("period", "frameIdx", "inPlay").sort("period", "frameIdx").equals(
+        players.select("period", "frameIdx", "inPlay").unique().sort("period", "frameIdx"))
+
+
+def test_a_stopped_clock_or_a_gap_is_not_play():
+    from acbkit.convert import _with_in_play
+
+    frames = pl.LazyFrame({"period": [1] * 6, "frameIdx": [0, 1, 2, 3, 7, 8],
+                           "gameClock": [600.0, 599.96, 599.96, 599.92, 599.80, 599.76]})
+    got = _with_in_play(frames).collect()["inPlay"].to_list()
+    #           first   tick   stopped  tick   after gap  tick
+    assert got == [False, True, False,   True,  False,     True]

@@ -18,7 +18,8 @@ PLAYER = pl.Struct({"xyz": pl.List(F), "speed": F, "jersey": pl.String,
 SCHEMA = {"shotClock": F, "gameClock": F, "ball": BALL,
           "homePlayers": pl.List(PLAYER), "awayPlayers": pl.List(PLAYER)}
 
-CLOCKS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped"]
+CLOCKS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped",
+          "inPlay"]
 
 def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
     """Converts data into parquet schema, you can pass specific games to convert
@@ -54,6 +55,7 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     """
     live = (pl.scan_ndjson(source.tracking(game_id), schema_overrides=SCHEMA)
               .filter(pl.col("homePlayers").list.len() > 0)) #Remove dead ball situations
+    live = _with_in_play(live)
     clocks = _clock_cols(game_id)
     # `side` is home/away; `teamId` is what events speak in. Carrying both makes
     # a tracking row self-describing, so nothing downstream needs the roster to
@@ -257,7 +259,21 @@ def _clock_cols(game_id: int) -> dict[str, pl.Expr]:
         "gameClock": pl.col("gameClock").cast(pl.Float32),
         "shotClock": pl.col("shotClock").cast(pl.Float32),
         "gameClockStopped": pl.col("gameClockStopped"),
+        "inPlay": pl.col("inPlay"),
     }
+
+
+def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
+    """Add `inPlay`: the game clock ticked into this frame, so the ball is live.
+
+    One frame, one answer, for all ten players and the ball. The clock stops at
+    every whistle. Callers keep play with `filter("inPlay")`.
+    The first frame after a gap has no tick to read, so it is not in play.
+    """
+    return (frames.sort("period", "frameIdx")
+                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0)
+                                        & (pl.col("frameIdx").diff() == 1))
+                                       .over("period").fill_null(False)))
 
 
 def main(argv: list[str] | None = None) -> int:

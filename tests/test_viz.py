@@ -6,7 +6,7 @@ import pytest
 from mplbasketball.court_params import _get_court_params_in_desired_units
 
 from acbkit.court import FIBA
-from acbkit.viz import court, shot_chart, snapshot
+from acbkit.viz import centroid, court, hull, shot_chart, snapshot, voronoi
 
 matplotlib.use("Agg")          # headless: never open a window in CI
 
@@ -78,3 +78,36 @@ def test_snapshot_refuses_a_span():
     span = pl.concat([_frame(), _frame(frameIdx=[8] * 4)])
     with pytest.raises(ValueError, match="one frame, got 2"):
         snapshot(span)
+
+
+# ------------------------------------------------------------- team shapes
+
+def _teams(**columns) -> pl.DataFrame:
+    """Two teams on one frame; team 10 attacks."""
+    return pl.DataFrame({"teamId": [10, 20], "offTeamId": [10, 10]} | columns)
+
+
+def test_hull_fills_one_polygon_per_team_in_attack_and_defence_colours():
+    from matplotlib.colors import to_hex
+
+    ax = court()
+    before = len(ax.patches)
+    hull(_teams(hullX=[[-40.0, -30.0, -35.0]] * 2, hullY=[[0.0, 0.0, 5.0], [1.0, 1.0, 6.0]]), ax=ax)
+    drawn = ax.patches[before:]
+    assert len(drawn) == 2
+    assert [to_hex(p.get_facecolor()) for p in drawn] == ["#d62728", "#1f77b4"]
+
+
+def test_centroid_marks_one_point_per_team():
+    ax = centroid(_teams(centroidX=[-30.0, -33.0], centroidY=[0.0, 1.0]))
+    assert _points(ax) == 2
+
+
+def test_voronoi_fills_one_patch_per_cell_and_skips_missing_ones():
+    ax = court()
+    before = len(ax.patches)
+    cells = pl.DataFrame({"teamId": [10, 20, 20], "offTeamId": [10, 10, 10],
+                          "cellX": [[-45.0, -40.0, -42.0], [-30.0, -20.0, -25.0], None],
+                          "cellY": [[0.0, 0.0, 4.0], [1.0, 1.0, 6.0], None]})
+    voronoi(cells, ax=ax)
+    assert len(ax.patches) - before == 2

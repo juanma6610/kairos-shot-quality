@@ -4,11 +4,22 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.court import FIBA, Court, distance_to_hoop, is_inside
+from acbkit.court import (
+    FIBA,
+    Court,
+    distance_to_hoop,
+    in_paint,
+    in_restricted_area,
+    is_corner,
+    is_inside,
+    is_middle,
+    is_three,
+)
 
 # A second court, so a helper that quietly hardcodes FIBA is caught.
 OTHER = Court(length=94.0, width=50.0, hoop_x=0.0, hoop_y=10.0,
-              three_point_radius=23.75, corner_three_y=22.0)
+              three_point_radius=23.75, corner_three_y=22.0,
+              restricted_radius=4.0, paint_width=16.0, free_throw_x=19.0)
 
 
 def test_distance_at_the_hoop_is_zero():
@@ -52,3 +63,40 @@ def test_is_inside_rejects_the_bench_detections():
     assert is_inside(0.0, 0.0)
     assert not is_inside(59.9, 0.0)        # tracking reaches x +/- 59.98
     assert is_inside(59.9, 0.0, margin=15.0)
+
+
+# ------------------------------------------------------------------- zones
+
+def test_restricted_area_is_1_25_m_from_the_hoop():
+    assert in_restricted_area(FIBA.hoop_x + 4.0, 0.0)
+    assert not in_restricted_area(FIBA.hoop_x + 4.2, 0.0)
+    assert in_restricted_area(OTHER.hoop_x, OTHER.hoop_y + 3.9, OTHER)        # honours `court`
+
+
+def test_paint_is_4_9_m_wide_to_the_free_throw_line():
+    baseline = -FIBA.x_limit
+    assert in_paint(baseline + 19.0, 8.0)
+    assert not in_paint(baseline + 19.1, 0.0)            # past the free-throw line
+    assert not in_paint(baseline + 10.0, 8.1)            # outside the lane line
+
+
+def test_three_is_beyond_the_arc_or_the_corner_line():
+    assert is_three(FIBA.hoop_x + 23.0, 0.0)             # top of the arc
+    assert not is_three(FIBA.hoop_x + 22.0, 0.0)
+    assert is_three(FIBA.hoop_x, 21.7)                   # corner: 21.7 ft out, inside the radius
+    assert not is_three(FIBA.hoop_x, 21.6)
+
+
+def test_corner_and_middle_split_by_angle_from_the_hoop():
+    assert is_corner(FIBA.hoop_x + 2.0, 15.0)            # 82 deg off straight
+    assert not is_corner(FIBA.hoop_x + 10.0, 15.0)       # 56 deg: wing
+    assert is_middle(FIBA.hoop_x + 20.0, 5.0)            # 14 deg
+    assert not is_middle(FIBA.hoop_x + 20.0, 10.0)       # 27 deg
+
+
+def test_zone_tests_work_on_every_input_type():
+    xs, ys = [FIBA.hoop_x + 23.0, FIBA.hoop_x + 5.0], [0.0, 0.0]
+    assert is_three(xs[0], ys[0]) and not is_three(xs[1], ys[1])
+    assert is_three(np.array(xs), np.array(ys)).tolist() == [True, False]
+    frame = pl.DataFrame({"x": xs, "y": ys})
+    assert frame.select(t=is_three(pl.col("x"), pl.col("y")))["t"].to_list() == [True, False]

@@ -18,7 +18,7 @@ __all__ = [
 ]
 
 #: Bump when the Parquet schema or its meaning changes; older caches are refused.
-CACHE_VERSION = 6
+CACHE_VERSION = 7
 
 DIRNAME = "opendata-basketball"
 _ENV_SOURCE, _ENV_CACHE, _APP = "ACBKIT_DATA", "ACBKIT_CACHE", "acbkit"

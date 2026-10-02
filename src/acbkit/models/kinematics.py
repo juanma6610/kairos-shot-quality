@@ -1,4 +1,18 @@
-"""Player kinematics: distance covered, velocity and acceleration."""
+"""Player kinematics: distance covered, velocity and acceleration
+Acceleration/deceleration efforts, change of directions, individualized 
+speed zones, playerLoad2D and per-minute rates.
+References
+----------
+   [1] Rojas-Valverde, D., Gómez-Carmona, C., Rico-González, M., &
+   Pino-Ortega, J. (2022). Propuesta para la clasificación de las zonas
+   de velocidad en baloncesto: Un nuevo criterio basado en los máximos
+   valores registrados. *MHSalud*, 19(2), 11-24.
+   https://doi.org/10.15359/mhs.19-2.2
+   [2] Boyd, L. J., Ball, K., & Aughey, R. J. (2011). The reliability of
+   MinimaxX accelerometers for measuring physical activity in Australian
+   football. *International Journal of Sports Physiology and Performance*,
+   6(3), 311-321. https://doi.org/10.1123/ijspp.6.3.311
+   """
 
 from __future__ import annotations
 
@@ -7,6 +21,7 @@ from functools import cached_property
 
 import polars as pl
 
+from acbkit.court import FT_PER_M
 from acbkit.models.model import Model, ModelError
 from acbkit.window import FPS
 
@@ -20,9 +35,12 @@ __all__ = [
     "PEAK_FRAMES",
     "PROFILE_MIN_FRAMES",
     "PROFILE_MIN_QUARTERS",
+    "REACTION_TIME",
+    "TOP_SPEED",
     "ZONES",
     "G",
     "Kinematics",
+    "time_to_reach",
 ]
 
 # Chosen by `scripts/sweep_kinematics.py` over all ten games, by the rules in its
@@ -47,7 +65,7 @@ MAX_PRED_ERROR = 4.0
 # show what they select across the ten games.
 #: High-intensity threshold on `dSpeed`: 3 m/s^2, in ft/s^2. About the 1st/99th
 #: percentile of `dSpeed` here (-3.6 / +3.8 m/s^2).
-EFFORT_THRESHOLD = 3.0 / 0.3048
+EFFORT_THRESHOLD = 3.0 * FT_PER_M
 #: Shortest effort, in frames: 0.2 s. Drops runs that only flicker across the
 #: threshold — accelerations 23,841 -> 12,816, decelerations 19,850 -> 9,512.
 #: It does not remove spikes: a spike inside a longer effort still sets its
@@ -58,7 +76,7 @@ EFFORT_MIN_FRAMES = 5
 #: 0.5 m/s against 198 at 1-2 m/s. With the same 3 m/s^2 threshold (sideways,
 #: `aPerp`, crosses it on as many frames as `dSpeed`: 3.19 m/s^2 is the matching
 #: percentile), efforts are 21,596 with no floor, 15,104 at 1 m/s, 8,826 at 2 m/s.
-COD_MIN_SPEED = 1.0 / 0.3048
+COD_MIN_SPEED = 1.0 * FT_PER_M
 
 # Individualised speed zones: each player's own mean maximum speed M and the SD
 # of those maxima, zones bounded at M - 3SD, M - 2SD, M - SD and M.
@@ -82,6 +100,20 @@ PROFILE_MIN_QUARTERS = 3
 
 #: Standard gravity in ft/s^2: PlayerLoad counts acceleration in g.
 G = 32.174
+
+# Reach: how long a player needs to get somewhere. Chosen by
+# `scripts/sweep_reach.py`: the model must explain where players really went.
+#: Seconds a player keeps their current velocity before turning toward a target.
+#: The value at which one top speed explains real moves equally at every horizon
+#: from 0.4 to 2 s. The spread is flat, 0.22 m/s from 0.07 to 0.15 s, and the
+#: rule takes the shortest; anywhere in that range the results barely move.
+#: Football's 0.7 s calls every real 0.5 s move impossible.
+REACTION_TIME = 0.07
+#: Speed toward the target after reacting: 5.26 m/s, in ft/s. With REACTION_TIME,
+#: it explains 99% of real moves at every horizon (5.09-5.32 m/s needed); the
+#: model calls the fastest 1% impossible. Below sprint peaks, because it is how
+#: fast players typically get somewhere, not how fast they can run.
+TOP_SPEED = 5.26 * FT_PER_M
 
 
 @dataclass(frozen=True)
@@ -116,10 +148,6 @@ class Kinematics(Model):
         when the frames are windows. It ends at every `frameIdx` gap: dead ball,
         a tracking dropout, a substitution. The id is unique across the whole
         frame, so differencing over `segment` alone never crosses a gap.
-
-        With `gameClock`, `inPlay` marks frames the clock ticked into: the ball
-        is live. The clock stops at every whistle, so the rest — 29% of court
-        time — is free throws, fouls and inbound set-ups, mostly walking.
         """
         cols = self.columns
         frames = self.frames
@@ -127,13 +155,11 @@ class Kinematics(Model):
             # Undo `orient`: the sign is +/-1, so multiplying again restores it.
             flip = [c for c in ("x", "y", "ballX", "ballY") if c in cols]
             frames = frames.with_columns(pl.col(flip) * pl.col("sign")).drop("sign")
-        keys = ["gameId", "period", "playerId"] + (["eventId"] if "eventId" in cols else [])
+        keys = self._player_keys()
         frames = (frames.sort(*keys, "frameIdx")
-                        .with_columns(segment=(pl.col("frameIdx").diff().over(keys) != 1)
-                                                .fill_null(True).cum_sum()))
-        if "gameClock" in cols:
-            frames = frames.with_columns(
-                inPlay=(pl.col("gameClock").diff() != 0).over("segment").fill_null(False))
+                    .with_columns(segment=(pl.col("frameIdx").diff().over(keys) != 1)
+                    .fill_null(True).cum_sum())
+                )
         return frames
 
     def distance(self) -> pl.LazyFrame:
@@ -275,6 +301,7 @@ class Kinematics(Model):
 
     def speed_zones(self, profile: pl.DataFrame) -> pl.LazyFrame:
         """Time and distance per individualised speed zone, per player per game.
+            Individualised speed zones after Rojas-Valverde et al [1]_.
 
         `profile` is `speed_profile()` over all tracked games. Zones follow `ZONES`,
         bounded at M - 3SD, M - 2SD, M - SD and M; `seconds` counts frames with an
@@ -315,7 +342,7 @@ class Kinematics(Model):
         Dead-ball time is 29% of court time but 17% of distance and 6-8% of
         efforts, at a median 0.69 m/s: counting it would dilute every rate.
 
-        `playerLoad2D` is Catapult's PlayerLoad without the vertical axis:
+        `playerLoad2D` is Catapult's PlayerLoad [2]_ without the vertical axis:
         sum of sqrt(dax^2 + day^2) / 100, acceleration in g, frame to frame.
         Catapult reads 100 Hz accelerometers, foot strikes included; this reads
         smoothed 25 Hz positions, so its values are far smaller and not
@@ -325,11 +352,11 @@ class Kinematics(Model):
         Raises
         ------
         ModelError
-            If the frames carry no `gameClock`, which says when the ball is live.
+            If the frames carry no `inPlay`, which the cache stamps on tracking.
         """
-        if "gameClock" not in self.columns:
+        if "inPlay" not in self.columns:
             raise ModelError(
-                "summary needs `gameClock` to tell play from dead ball; tracking "
+                "summary needs `inPlay` to tell play from dead ball; tracking "
                 "from `game.tracking` or `season.tracked.tracking` carries it.")
         keys = ["gameId", "playerId", "teamId"]
         play = pl.col("inPlay")
@@ -382,7 +409,7 @@ def _runs(frames: pl.LazyFrame, on: pl.Expr, min_frames: int,
     game keys, `startFrame` and `endFrame` (inclusive, like the event tables, so a
     run can go straight into `acbkit.window.windows`), `frames`, `duration` in
     seconds, `inPlay` (the run started with the ball live) when the frames carry
-    the game clock, and one column per `summary` expression, aggregated over the run.
+    it, and one column per `summary` expression, aggregated over the run.
     A `peak` is sensitive to single-frame spikes; a sum or a mean is not.
 
     A run is the part of a manoeuvre above the threshold, not the whole of it:
@@ -416,3 +443,18 @@ def _runs(frames: pl.LazyFrame, on: pl.Expr, min_frames: int,
 # raise PROFILE_MIN_FRAMES to a game's worth. Rerun the zone-share integration
 # test afterwards — its numbers will move.
 
+
+def time_to_reach(x, y, vx, vy, tx, ty, *, reaction: float = REACTION_TIME,
+                  top_speed: float = TOP_SPEED):
+    """Seconds for a player at `(x, y)`, moving at `(vx, vy)`, to reach `(tx, ty)`.
+
+    The player coasts on their current velocity for `reaction` seconds, then runs
+    straight to the target at `top_speed` — Spearman's motion model, with both
+    constants measured on these players rather than taken from football. Feet
+    and ft/s; any frame, as long as positions and velocity share it. Plain
+    arithmetic, so it works on floats, numpy arrays and polars expressions.
+
+    Nothing is reached sooner than `reaction` except the coasting point itself.
+    """
+    ex, ey = x + vx * reaction, y + vy * reaction
+    return reaction + ((tx - ex) ** 2 + (ty - ey) ** 2) ** 0.5 / top_speed

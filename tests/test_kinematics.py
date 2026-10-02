@@ -7,6 +7,7 @@ velocity and constant acceleration have answers to the last float.
 import polars as pl
 import pytest
 
+from acbkit.court import FT_PER_M
 from acbkit.models.kinematics import (
     K_ACCELERATION,
     K_VELOCITY,
@@ -16,18 +17,26 @@ from acbkit.models.kinematics import (
 from acbkit.window import FPS
 
 
+def in_play(frames: pl.DataFrame) -> pl.DataFrame:
+    """Stamp `inPlay` from `gameClock` exactly as the cache does. One player's
+    frames, so one row per frame, as the converter sees them."""
+    from acbkit.convert import _with_in_play
+
+    return _with_in_play(frames.drop("inPlay", strict=False).lazy()).collect()
+
+
 def track(xs, *, player=1, team=10, start=0, **extra) -> pl.DataFrame:
     """One player's frames along x, consecutive from `start`, all detected, the
     game clock running throughout."""
     n = len(xs)
-    return pl.DataFrame({
+    return in_play(pl.DataFrame({
         "gameId": [1] * n, "period": [1] * n,
         "frameIdx": list(range(start, start + n)),
         "gameClock": [600 - f * 0.04 for f in range(start, start + n)],
         "playerId": [player] * n, "teamId": [team] * n,
         "x": [float(x) for x in xs], "y": [0.0] * n,
         "isDetected": [True] * n, "predError": [0.5] * n,
-    } | extra)
+    } | extra))
 
 
 def line(n=40, step=0.5):
@@ -165,11 +174,11 @@ def test_a_run_never_crosses_a_segment():
 
 def burst(a_ms2: float, *, cruise=40, burst=25):
     """Cruise at 2 m/s, change speed at `a_ms2` for `burst` frames, then cruise."""
-    v, xs, x = 2 / 0.3048, [], 0.0
+    v, xs, x = 2 * FT_PER_M, [], 0.0
     for f in range(2 * cruise + burst):
         xs.append(x)
         if cruise <= f < cruise + burst:
-            v += a_ms2 / 0.3048 / FPS
+            v += a_ms2 * FT_PER_M / FPS
         x += v / FPS
     return xs
 
@@ -178,11 +187,11 @@ def test_one_second_at_4_m_s2_is_one_acceleration_and_no_deceleration():
     k = Kinematics(track(burst(4.0)).lazy())
     acc, dec = k.accelerations().collect(), k.decelerations().collect()
     assert acc.height == 1 and dec.height == 0
-    assert acc["meanRate"].item() == pytest.approx(4 / 0.3048, rel=0.05)     # 4 m/s^2 in the core
+    assert acc["meanRate"].item() == pytest.approx(4 * FT_PER_M, rel=0.05)     # 4 m/s^2 in the core
     # Smoothing ramps the burst's edges below the threshold, so the effort is its
     # high-intensity core — 0.8 s of the 1 s — and gains 3.2 of the 4 m/s.
     assert acc["duration"].item() == pytest.approx(0.8, abs=0.1)
-    assert acc["speedChange"].item() == pytest.approx(3.2 / 0.3048, rel=0.1)
+    assert acc["speedChange"].item() == pytest.approx(3.2 * FT_PER_M, rel=0.1)
 
 
 def test_slowing_down_is_a_deceleration_with_negative_change():
@@ -205,7 +214,7 @@ def turn(degrees: float, *, v_ms=3.0, radius_m=2.0, straight=40):
     `radius_m` at a steady `v_ms`, then run straight on the new heading."""
     import math
 
-    v, omega = v_ms / 0.3048, v_ms / radius_m                  # ft/s, rad/s
+    v, omega = v_ms * FT_PER_M, v_ms / radius_m                  # ft/s, rad/s
     arc = round(abs(math.radians(degrees)) / omega * FPS)
     xs, ys, x, y, heading = [], [], 0.0, 0.0, 0.0
     for f in range(2 * straight + arc):
@@ -222,7 +231,7 @@ def test_a_hard_left_is_one_change_of_direction_turning_left():
     """3 m/s on a 2 m circle is 4.5 m/s^2 sideways: above the threshold."""
     cod = Kinematics(turn(90).lazy()).changes_of_direction().collect()
     assert cod.height == 1
-    assert cod["meanRate"].item() == pytest.approx(4.5 / 0.3048, rel=0.05)
+    assert cod["meanRate"].item() == pytest.approx(4.5 * FT_PER_M, rel=0.05)
     # The effort is the core of the turn, above threshold: 79.5 of the 90 degrees.
     assert cod["headingChange"].item() == pytest.approx(79.5, abs=2)
 
@@ -325,9 +334,9 @@ def test_steady_running_has_no_load_and_no_efforts():
 def test_the_three_clocks():
     """80 court frames, the clock running into frames 1-40 and stopped after;
     acceleration is observed on frames 5-74."""
-    frames = track(line(80)).with_columns(
+    frames = in_play(track(line(80)).with_columns(
         gameClock=pl.when(pl.col("frameIdx") < 40).then(600 - pl.col("frameIdx") * 0.04)
-                    .otherwise(600 - 40 * 0.04))
+                    .otherwise(600 - 40 * 0.04)))
     s = Kinematics(frames.lazy()).summary().collect()
     assert s["courtMinutes"].item() == pytest.approx(80 / FPS / 60)
     assert s["playingMinutes"].item() == pytest.approx(40 / FPS / 60)
@@ -343,16 +352,47 @@ def test_rates_count_play_only():
     assert live["accelerationsPerMin"] == pytest.approx(1 / live["observedPlayingMinutes"])
     assert live["distancePerMin"] == pytest.approx(live["distance"] / live["playingMinutes"])
 
-    stopped = (track(burst(4.0))
-               .with_columns(gameClock=pl.when(pl.col("frameIdx").is_between(30, 80))
-                                         .then(pl.lit(500.0)).otherwise("gameClock")))
+    stopped = in_play(track(burst(4.0))
+                      .with_columns(gameClock=pl.when(pl.col("frameIdx").is_between(30, 80))
+                                                .then(pl.lit(500.0)).otherwise("gameClock")))
     dead = Kinematics(stopped.lazy()).summary().collect().row(0, named=True)
     assert dead["accelerations"] == 1 and dead["accelerationsPerMin"] == 0
     assert dead["distancePerMin"] < dead["distance"] / dead["playingMinutes"]
 
 
-def test_summary_needs_the_game_clock():
+def test_summary_needs_in_play():
     from acbkit.models.model import ModelError
 
-    with pytest.raises(ModelError, match="gameClock"):
-        Kinematics(track(line(40)).drop("gameClock").lazy()).summary()
+    with pytest.raises(ModelError, match="inPlay"):
+        Kinematics(track(line(40)).drop("inPlay").lazy()).summary()
+
+
+# ------------------------------------------------------------ time to reach
+
+def test_a_standing_player_reacts_then_runs_straight():
+    from acbkit.models.kinematics import REACTION_TIME, TOP_SPEED, time_to_reach
+
+    t = time_to_reach(0.0, 0.0, 0.0, 0.0, 30.0, 40.0)            # 50 ft away
+    assert t == pytest.approx(REACTION_TIME + 50.0 / TOP_SPEED)
+
+
+def test_momentum_toward_the_target_saves_time_and_away_costs_it():
+    from acbkit.models.kinematics import REACTION_TIME, time_to_reach
+
+    toward = time_to_reach(0.0, 0.0, 15.0, 0.0, 20.0, 0.0)
+    away = time_to_reach(0.0, 0.0, -15.0, 0.0, 20.0, 0.0)
+    still = time_to_reach(0.0, 0.0, 0.0, 0.0, 20.0, 0.0)
+    assert toward < still < away
+    assert time_to_reach(0.0, 0.0, 15.0, 0.0, 15.0 * REACTION_TIME, 0.0) == pytest.approx(REACTION_TIME)
+
+
+def test_time_to_reach_works_on_every_input_type():
+    import numpy as np
+
+    from acbkit.models.kinematics import time_to_reach
+
+    one = time_to_reach(0.0, 0.0, 0.0, 0.0, 10.0, 0.0)
+    arr = time_to_reach(np.zeros(2), np.zeros(2), np.zeros(2), np.zeros(2), np.array([10.0, 10.0]), np.zeros(2))
+    df = pl.DataFrame({"x": [0.0], "tx": [10.0]})
+    col = df.select(t=time_to_reach(pl.col("x"), 0.0, 0.0, 0.0, pl.col("tx"), 0.0))["t"].item()
+    assert arr.tolist() == pytest.approx([one, one]) and col == pytest.approx(one)

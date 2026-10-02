@@ -20,12 +20,18 @@ import polars as pl
 from matplotlib.axes import Axes
 from mplbasketball import Court as _MplCourt
 
-__all__ = ["court", "shot_chart", "snapshot"]
+__all__ = ["centroid", "court", "hull", "shot_chart", "snapshot", "voronoi"]
 
 #: Holds no state and reads nothing: court parameters only.
 _FIBA = _MplCourt(court_type="fiba", origin="center", units="ft")
 
 _SIDE_COLOR = {"home": "#1f77b4", "away": "#d62728"}
+#: Team shapes are about attack and defence, not home and away.
+_ATTACK_COLOR, _DEFENCE_COLOR = "#d62728", "#1f77b4"
+
+
+def _team_color(row: dict) -> str:
+    return _ATTACK_COLOR if row["teamId"] == row["offTeamId"] else _DEFENCE_COLOR
 
 
 def court(ax: Axes | None = None, *, half: bool = False, **kwargs: Any) -> Axes:
@@ -115,4 +121,61 @@ def snapshot(frame: pl.DataFrame, ax: Axes | None = None, *, jerseys: bool = Tru
         ball = frame.row(0, named=True)
         ax.scatter(ball["ballX"], ball["ballY"], s=40, zorder=5,
                    color="#f0a30a", edgecolor="black", linewidth=0.3, label="ball")
+    return ax
+
+
+def hull(hulls: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
+    """Fill each team's convex hull, attack red and defence blue.
+
+    Parameters
+    ----------
+    hulls
+        Rows of `Space.convex_hull()` for the frame to draw. Filter to one
+        frame first; every row given is drawn.
+    **kwargs
+        Passed to `Axes.fill`, e.g. `alpha`.
+    """
+    if ax is None:
+        ax = court()
+    style = {"alpha": 0.2, "zorder": 2} | kwargs
+    for row in hulls.iter_rows(named=True):
+        ax.fill(row["hullX"], row["hullY"], color=_team_color(row), **style)
+    return ax
+
+
+def centroid(centroids: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
+    """Mark each team's centroid, attack red and defence blue.
+
+    Parameters
+    ----------
+    centroids
+        Rows of `Space.centroid()` for the frame to draw — or several frames,
+        to trace how a team's centre moves.
+    **kwargs
+        Passed to `Axes.scatter`, e.g. `s`.
+    """
+    if ax is None:
+        ax = court()
+    style = {"s": 90, "marker": "X", "zorder": 4, "edgecolor": "black", "linewidth": 0.5} | kwargs
+    ax.scatter(centroids["centroidX"], centroids["centroidY"],
+               color=[_team_color(r) for r in centroids.iter_rows(named=True)], **style)
+    return ax
+
+
+def voronoi(cells: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
+    """Fill each player's Voronoi cell, attack red and defence blue.
+
+    Parameters
+    ----------
+    cells
+        Rows of `Space.voronoi()` or `Space.attacking_half_voronoi()` for one
+        frame. Draw it under `snapshot` so the players sit on their cells.
+    **kwargs
+        Passed to `Axes.fill`, e.g. `alpha`.
+    """
+    if ax is None:
+        ax = court()
+    style = {"alpha": 0.25, "zorder": 1, "edgecolor": "white", "linewidth": 0.8} | kwargs
+    for row in cells.drop_nulls("cellX").iter_rows(named=True):
+        ax.fill(row["cellX"], row["cellY"], facecolor=_team_color(row), **style)
     return ax

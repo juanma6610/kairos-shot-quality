@@ -69,3 +69,12 @@ class Model:
     def columns(self) -> list[str]:
         """The frames' column names, read from metadata without touching a row."""
         return self.frames.collect_schema().names()
+
+    def _frame_keys(self) -> list[str]:
+        """What identifies a frame: `frameIdx` restarts every period of every game,
+        and event windows repeat a frame once per event."""
+        return ["gameId", "period", "frameIdx"] + (["eventId"] if "eventId" in self.columns else [])
+
+    def _player_keys(self) -> list[str]:
+        """What identifies one player's run of frames."""
+        return ["gameId", "period", "playerId"] + (["eventId"] if "eventId" in self.columns else [])

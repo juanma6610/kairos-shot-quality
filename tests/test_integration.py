@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 
 from acbkit.convert import convert
-from acbkit.court import distance_to_hoop
+from acbkit.court import FT_PER_M, distance_to_hoop
 from acbkit.paths import Cache
 
 pytestmark = pytest.mark.integration
@@ -275,5 +275,24 @@ def test_summary_minutes_and_load(real_cache):
     assert s["playingMinutes"].sum() == pytest.approx(3940.7, abs=0.5)
     assert s["observedPlayingMinutes"].sum() == pytest.approx(3320.2, abs=0.5)
     regulars = s.filter(pl.col("playingMinutes") >= 10)
-    assert regulars["distancePerMin"].median() * 0.3048 == pytest.approx(113.1, abs=0.2)
+    assert regulars["distancePerMin"].median() / FT_PER_M == pytest.approx(113.1, abs=0.2)
     assert regulars["playerLoad2DPerMin"].median() == pytest.approx(0.307, abs=0.002)
+
+def test_zone_reproduces_skillcorners_shot_regions(real_cache):
+    """Labelled from position alone, 98.6% of the 1,433 located shots get the
+    `region` SkillCorner gave them; the rest sit within inches of a line."""
+    from acbkit.load import Season
+    from acbkit.models.space import zone
+
+    shots = (Season(real_cache).tracked.shots.filter(pl.col("location").is_not_null())
+             .with_columns(x=pl.col("location").list.get(0), y=pl.col("location").list.get(1)))
+    got = shots.select("region", z=zone(pl.col("x"), pl.col("y")).cast(pl.String))
+    assert got.height == 1433
+    assert (got["z"] == got["region"]).mean() == pytest.approx(0.986, abs=0.001)
+
+
+def test_the_clock_is_stopped_on_29_percent_of_court_frames(real_cache):
+    """`inPlay` is stamped per frame at build time: 28.8% of the 829,704 court
+    frames have the clock stopped — free throws, fouls, timeouts, set-ups."""
+    stopped = 1 - pl.scan_parquet(real_cache.ball_all()).select(pl.col("inPlay").mean()).collect().item()
+    assert stopped == pytest.approx(0.288, abs=0.001)

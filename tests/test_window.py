@@ -23,7 +23,7 @@ N_PLAYERS = 4
 
 @pytest.fixture
 def game(mini_cache) -> Game:
-    return Game(GAME_IDS[0], mini_cache)
+    return Game(game_id=GAME_IDS[0], cache=mini_cache)
 
 
 # ---------------------------------------------------------------- one event
@@ -362,3 +362,21 @@ def test_fill_before_filter_recovers_more_than_after(game):
     slice_then_fill = fill_attacking_team(game.tracking.filter(gap)).collect()
     assert fill_then_slice["offTeamId"].null_count() == 0
     assert slice_then_fill["offTeamId"].null_count() == slice_then_fill.height
+
+
+# ------------------------------------------------ Game is Tracked, narrowed
+
+def test_a_game_is_a_tracked_handle_narrowed_to_one_game(game, mini_cache):
+    from acbkit.load import Tracked
+
+    pooled = Tracked(cache=mini_cache)
+    assert isinstance(game, Tracked)
+    assert pooled.shots["gameId"].n_unique() == len(GAME_IDS)
+    for table in (game.shots, game.events("picks"), game.signs,
+                  game.tracking.collect(), game.ball.collect()):
+        assert table["gameId"].unique().to_list() == [GAME_IDS[0]]
+
+
+def test_a_game_is_built_by_keyword_only(mini_cache):
+    with pytest.raises(TypeError):
+        Game(GAME_IDS[0], mini_cache)

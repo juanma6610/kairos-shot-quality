@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from acbkit.paths import Cache, DataNotFoundError, Source
+from acbkit.paths import AGGREGATES, Cache, DataNotFoundError, Source
 from acbkit.paths import source as locate_source
 
 HOME_TEAM, AWAY_TEAM = 1, 2
@@ -191,7 +191,7 @@ def mini(tmp_path_factory) -> Source:
         for game_id in GAME_IDS]))
 
     # One untracked player (303) so `tracked` has both values to distinguish.
-    for kind in ("shots", "drives", "picks"):
+    for kind in AGGREGATES:
         data.joinpath("aggregates", f"acb_{kind}aggregates_20252026.csv").write_text(
             "player_id,player_name,team_id,team_name,attempts\n"
             "101,P101 Test,1,Home BC,10\n"

@@ -2,6 +2,8 @@ data/
 cache/
 *.parquet
 .venv/
+
+TODO.md
 CLAUDE.md
 ideas.md
 learn.md

@@ -1,3 +1,9 @@
+"""Where the data lives: the raw checkout and the derived Parquet cache.
+
+`Source` and `Cache` are layouts: they build paths and hold nothing, reading
+only to list what is on disk. `source()` and `cache()` locate them.
+"""
+
 from __future__ import annotations
 
 import os
@@ -6,21 +12,18 @@ from pathlib import Path
 
 from platformdirs import user_cache_dir
 
-__all__ = [
-    "CACHE_VERSION",
-    "Cache",
-    "CacheError",
-    "DataNotFoundError",
-    "Source",
-    "cache",
-    "source",
-    "source_candidates",
-]
+__all__ = ["AGGREGATES", "CACHE_VERSION", "Cache", "CacheError",
+           "DataNotFoundError", "Source", "cache",
+           "source", "source_candidates"]
 
 #: Bump when the Parquet schema or its meaning changes; older caches are refused.
 CACHE_VERSION = 7
 
-DIRNAME = "opendata-basketball"
+#: The season roll-ups SkillCorner ships, one file each.
+AGGREGATES = ("shots", "drives", "picks")
+
+_SEASON = "20252026"                    # the only season delivered; in both file names
+_DIRNAME = "opendata-basketball"
 _ENV_SOURCE, _ENV_CACHE, _APP = "ACBKIT_DATA", "ACBKIT_CACHE", "acbkit"
 
 
@@ -31,44 +34,55 @@ class DataNotFoundError(FileNotFoundError):
 class CacheError(RuntimeError):
     """The Parquet cache is missing or was built by another version."""
 
+
+def _check_aggregate(kind: str) -> None:
+    if kind not in AGGREGATES:
+        raise ValueError(f"unknown aggregate {kind!r}; expected {'/'.join(AGGREGATES)}")
+
+
 @dataclass(frozen=True)
 class Source:
     """The opendata-basketball checkout. Read-only. Layout fixed by SkillCorner."""
+
     root: Path
 
-    def tracking(self, game_id: int) -> Path:       #For the future maybe add an exception when the game_id does  not match
-        return self.root / "data" / "matches" / str(game_id) / f"{game_id}_tracking_data.jsonl.gz"
-    
-    def events(self, game_id: int) -> Path: 
-        return self.root / "data" / "matches" / str(game_id) / f"{game_id}_dynamic_events.json"
-    
-    def meta(self, game_id: int) -> Path: 
-        return self.root / "data" / "matches" / str(game_id) / f"{game_id}_game_data.json"
-    
-    def matches_index(self) -> Path: 
-        return self.root / "data" / "matches.json"
-    
-    def aggregates(self, kind: str) -> Path:  
-        """`kind` is 'shots', 'drives' or 'picks'."""
-        if kind not in {"shots", "drives", "picks"}:
-            raise ValueError(f"unknown aggregate {kind!r}; expected shots/drives/picks")      #Here the season is fixed to 2025-2026, but it could be a parameter in the future
-        return self.root / "data" / "aggregates" / f"acb_{kind}aggregates_20252026.csv"
-    
-    def player_aliases(self) -> Path: 
-        return self.root / "data" / "player_id_aliases.csv"
+    @property
+    def _data(self) -> Path:
+        return self.root / "data"
+
+    def _game(self, game_id: int) -> Path:
+        return self._data / "matches" / str(game_id)
+
+    def tracking(self, game_id: int) -> Path:
+        return self._game(game_id) / f"{game_id}_tracking_data.jsonl.gz"
+
+    def events(self, game_id: int) -> Path:
+        return self._game(game_id) / f"{game_id}_dynamic_events.json"
+
+    def meta(self, game_id: int) -> Path:
+        return self._game(game_id) / f"{game_id}_game_data.json"
+
+    def matches_index(self) -> Path:
+        return self._data / "matches.json"
+
+    def aggregates(self, kind: str) -> Path:
+        """`kind` is one of `AGGREGATES`."""
+        _check_aggregate(kind)
+        return self._data / "aggregates" / f"acb_{kind}aggregates_{_SEASON}.csv"
+
+    def player_aliases(self) -> Path:
+        return self._data / "player_id_aliases.csv"
 
     def game_ids(self) -> list[int]:
         """Games present on disk. Reads directory names, not file contents."""
-        d = self.root / "data" / "matches"
+        d = self._data / "matches"
         return sorted(int(p.name) for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
-
-    def _game(self, game_id: int) -> Path:
-        return self.root / "data" / "matches" / str(game_id)
 
 
 @dataclass(frozen=True)
 class Cache:
     """The derived Parquet cache."""
+
     root: Path
 
     def ensure(self) -> None:
@@ -94,7 +108,9 @@ class Cache:
         return self.root / "ball" / "*.parquet"
 
     def aggregates(self, kind: str) -> Path:
-        return self.root / f"acb_{kind}_aggregates_20252026.parquet"
+        """`kind` is one of `AGGREGATES`."""
+        _check_aggregate(kind)
+        return self.root / f"acb_{kind}_aggregates_{_SEASON}.parquet"
 
     def games(self) -> Path:
         return self.root / "games.parquet"
@@ -102,7 +118,7 @@ class Cache:
     def rosters(self) -> Path:
         return self.root / "rosters.parquet"
 
-    def players(self)-> Path:
+    def players(self) -> Path:
         return self.root / "players.parquet"
 
     def orientation(self) -> Path:
@@ -137,9 +153,9 @@ def source_candidates(path: str | os.PathLike[str] | None = None) -> list[Path]:
     if env := os.environ.get(_ENV_SOURCE):
         return [Path(env).expanduser()]
     return [
-        Path.cwd() / DIRNAME,
-        Path.cwd() / "data" / DIRNAME,
-        Path(user_cache_dir(_APP)) / DIRNAME,
+        Path.cwd() / _DIRNAME,
+        Path.cwd() / "data" / _DIRNAME,
+        Path(user_cache_dir(_APP)) / _DIRNAME,
     ]
 
 

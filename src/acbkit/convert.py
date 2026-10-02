@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 
 from acbkit.orientation import build_orientation
-from acbkit.paths import CACHE_VERSION, Cache, Source
+from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, Source
 
 ##Schema of the tracking data, x/y/z coordinates for every player and the ball, frame by frame.
 F = pl.Float64
@@ -204,7 +204,7 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
     pl.scan_csv(p, infer_schema_length=None)
         .select(playerId=pl.col("player_id"), name=pl.col("player_name"),
                 tracked=pl.lit(False))
-        for p in (source.aggregates(k) for k in ("shots", "drives", "picks"))
+        for p in (source.aggregates(k) for k in AGGREGATES)
     ])
 
     aliases = pl.scan_csv(source.player_aliases()).select(
@@ -234,7 +234,7 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
 def _convert_aggregates(source: Source, cache: Cache, *, force: bool = False) -> None:
     """Write the season aggregates (shots, drives, picks) as separate Parquet files.
     """
-    for kind in ("shots", "drives", "picks"):
+    for kind in AGGREGATES:
         out = cache.aggregates(kind)
         if not force and not _stale(out, source.aggregates(kind)):
             continue

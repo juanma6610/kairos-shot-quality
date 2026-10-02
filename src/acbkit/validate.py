@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from acbkit.paths import Source
+from acbkit.paths import AGGREGATES, Source
 
 __all__ = ["SourceReport", "check_source"]
 
@@ -64,7 +64,7 @@ def check_source(layout: Source, *, games: list[int] | None = None) -> SourceRep
             problems.append(f"{name} missing for {missing}")
 
     shared = [layout.matches_index(), layout.player_aliases(),
-              *(layout.aggregates(k) for k in ("shots", "drives", "picks"))]
+              *(layout.aggregates(k) for k in AGGREGATES)]
     if absent := [p.name for p in shared if not p.exists()]:
         problems.append(f"missing: {', '.join(absent)}")
 

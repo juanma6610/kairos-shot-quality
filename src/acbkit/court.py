@@ -9,7 +9,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "Court", "distance_to_hoop", "in_paint",
+import numpy as np
+
+__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "Court", "distance_to_hoop", "grid", "in_paint",
            "in_restricted_area", "is_corner", "is_inside", "is_middle", "is_three"]
 
 
@@ -59,12 +61,7 @@ FIBA = Court(
     free_throw_x=5.8 * FT_PER_M,
 )
 
-# Court zones, as SkillCorner labels shots in `region`. The FIBA lines above
-# bound most of them; these two conventions bound the rest. With them, labelling
-# the 1,433 located shots from their position agrees with `region` on 98.6%, the
-# misses within inches of a line.
-#: Wing vs middle: degrees either side of straight out from the hoop. Separates
-#: middle and wing perfectly for twos, and for 404 of 405 threes.
+# Court zones, as SkillCorner labels shots in `region`. 
 MIDDLE_ANGLE = 22.5
 #: A three beyond this is `far`: 10 m, in feet. Somewhere between the longest
 #: ordinary three (30.2 ft) and the shortest far one (33.5); only 3 shots are far.
@@ -79,7 +76,6 @@ COURT_ZONES = ("ra", "key",
 
 def distance_to_hoop(x: float, y: float, court: Court = FIBA) -> float:
     """Euclidean distance from `(x, y)` to the hoop, in feet.
-
 
     Coordinates must be **attack-normalised**. The hoop is fixed at negative x, so
     on raw camera-frame tracking half the possessions are at the other end and this
@@ -137,3 +133,17 @@ def is_corner(x, y, court: Court = FIBA):
 def is_middle(x, y, court: Court = FIBA):
     """Within `MIDDLE_ANGLE` of straight out from the hoop."""
     return abs(y - court.hoop_y) <= math.tan(math.radians(MIDDLE_ANGLE)) * (x - court.hoop_x)
+
+
+def grid(step: float, court: Court = FIBA) -> tuple[np.ndarray, float, tuple[int, int]]:
+    """Cell centres tiling `court` exactly, in cells of about `step` feet.
+
+    Returns `(points, cell_area, (nx, ny))`: an `(nx * ny, 2)` array of centres,
+    x varying fastest, so values per cell reshape to `(ny, nx)` for an image;
+    the area of one cell; and the grid's shape. The step is rounded so that a
+    whole number of cells spans each side, and the areas sum to the court's.
+    """
+    nx, ny = round(court.length / step), round(court.width / step)
+    gx, gy = np.meshgrid((np.arange(nx) + 0.5) * court.length / nx - court.x_limit,
+                         (np.arange(ny) + 0.5) * court.width / ny - court.y_limit)
+    return np.column_stack([gx.ravel(), gy.ravel()]), court.length * court.width / (nx * ny), (nx, ny)

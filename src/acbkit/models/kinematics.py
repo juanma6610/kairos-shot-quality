@@ -25,25 +25,12 @@ from acbkit.court import FT_PER_M
 from acbkit.models.model import Model, ModelError
 from acbkit.window import FPS
 
-__all__ = [
-    "COD_MIN_SPEED",
-    "EFFORT_MIN_FRAMES",
-    "EFFORT_THRESHOLD",
-    "K_ACCELERATION",
-    "K_VELOCITY",
-    "MAX_PRED_ERROR",
-    "PEAK_FRAMES",
-    "PROFILE_MIN_FRAMES",
-    "PROFILE_MIN_QUARTERS",
-    "REACTION_TIME",
-    "TOP_SPEED",
-    "ZONES",
-    "G",
-    "Kinematics",
-    "time_to_reach",
-]
+__all__ = ["COD_MIN_SPEED", "EFFORT_MIN_FRAMES", "EFFORT_THRESHOLD", "K_ACCELERATION",
+            "K_VELOCITY","MAX_PRED_ERROR","PEAK_FRAMES","PROFILE_MIN_FRAMES",
+            "PROFILE_MIN_QUARTERS", "REACTION_TIME", "SPEED_ZONES", "TOP_SPEED",
+            "G","Kinematics","time_to_reach",]
 
-# Chosen by `scripts/sweep_kinematics.py` over all ten games, by the rules in its
+# Chosen by `scripts/sweep_kinematics.py` over all games, by the rules in its
 # docstring; rerun it before changing any of these.
 #: Half-width of the velocity difference: +/-3 frames, a 0.24 s window. Best
 #: agreement with SkillCorner's own `speed` (RMSE 0.040 ft/s, vs 0.089 at k=1).
@@ -84,7 +71,7 @@ COD_MIN_SPEED = 1.0 * FT_PER_M
 #: 94.4% of time for the players with a profile, then 3.2 / 1.6 / 0.61 / 0.24%;
 #: the median player's bounds are 4.45 / 4.96 / 5.47 / 5.99 m/s.
 #: The method resolves the top end of the speed range, not the whole of it.
-ZONES = ("standing-walking-jogging", "low", "moderate", "high", "sprint")
+SPEED_ZONES = ("standing-walking-jogging", "low", "moderate", "high", "sprint")
 #: A maximum is the peak of speed averaged over 13 frames (0.52 s), not one frame:
 #: single-frame per-game maxima reach 13.1 m/s, above any human; the 0.52 s peak
 #: tops out at 8.36 m/s and moves the median by 0.05 m/s (6.52 -> 6.47).
@@ -303,25 +290,25 @@ class Kinematics(Model):
         """Time and distance per individualised speed zone, per player per game.
             Individualised speed zones after Rojas-Valverde et al [1]_.
 
-        `profile` is `speed_profile()` over all tracked games. Zones follow `ZONES`,
+        `profile` is `speed_profile()` over all tracked games. Zones follow `SPEED_ZONES`,
         bounded at M - 3SD, M - 2SD, M - SD and M; `seconds` counts frames with an
         observed speed, `distance` is their speed times time, in feet. A player with
-        no usable profile keeps their time under a null `zone`.
+        no usable profile keeps their time under a null `speedZone`.
         """
         M, SD, v = pl.col("M"), pl.col("SD"), pl.col("trackedSpeed")
         zone = (pl.when(SD.is_null()).then(None)
-                  .when(v >= M).then(pl.lit(ZONES[4]))
-                  .when(v >= M - SD).then(pl.lit(ZONES[3]))
-                  .when(v >= M - 2 * SD).then(pl.lit(ZONES[2]))
-                  .when(v >= M - 3 * SD).then(pl.lit(ZONES[1]))
-                  .otherwise(pl.lit(ZONES[0])))
+                  .when(v >= M).then(pl.lit(SPEED_ZONES[4]))
+                  .when(v >= M - SD).then(pl.lit(SPEED_ZONES[3]))
+                  .when(v >= M - 2 * SD).then(pl.lit(SPEED_ZONES[2]))
+                  .when(v >= M - 3 * SD).then(pl.lit(SPEED_ZONES[1]))
+                  .otherwise(pl.lit(SPEED_ZONES[0])))
         return (self.velocity()
                 .filter(v.is_not_null())
                 .join(profile.lazy().select("playerId", "M", "SD"), on="playerId", how="left")
-                .with_columns(zone=zone.cast(pl.Enum(ZONES)))
-                .group_by("gameId", "playerId", "teamId", "zone")
+                .with_columns(speedZone=zone.cast(pl.Enum(SPEED_ZONES)))
+                .group_by("gameId", "playerId", "teamId", "speedZone")
                 .agg(seconds=pl.len() / FPS, distance=v.sum() / FPS)
-                .sort("gameId", "playerId", "zone"))
+                .sort("gameId", "playerId", "speedZone"))
 
 
     def summary(self) -> pl.LazyFrame:

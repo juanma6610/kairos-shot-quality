@@ -8,6 +8,7 @@ from acbkit.court import (
     FIBA,
     Court,
     distance_to_hoop,
+    grid,
     in_paint,
     in_restricted_area,
     is_corner,
@@ -100,3 +101,21 @@ def test_zone_tests_work_on_every_input_type():
     assert is_three(np.array(xs), np.array(ys)).tolist() == [True, False]
     frame = pl.DataFrame({"x": xs, "y": ys})
     assert frame.select(t=is_three(pl.col("x"), pl.col("y")))["t"].to_list() == [True, False]
+
+
+# -------------------------------------------------------------------- grid
+
+@pytest.mark.parametrize("court", [FIBA, OTHER], ids=["fiba", "other"])
+def test_grid_tiles_the_court_exactly(court):
+    points, cell_area, (nx, ny) = grid(1.0, court)
+    assert len(points) == nx * ny
+    assert cell_area * len(points) == pytest.approx(court.length * court.width)
+    assert (abs(points[:, 0]) < court.x_limit).all() and (abs(points[:, 1]) < court.y_limit).all()
+
+
+def test_grid_rounds_the_step_to_fit_and_reshapes_to_an_image():
+    points, _, (nx, ny) = grid(1.0)
+    assert (nx, ny) == (92, 49)                          # 91.86 x 49.21 ft
+    image_x = points[:, 0].reshape(ny, nx)
+    assert (image_x[0] == image_x[-1]).all()             # x varies along a row
+    assert (abs(image_x[:, 0] + FIBA.x_limit - FIBA.length / nx / 2) < 1e-9).all()

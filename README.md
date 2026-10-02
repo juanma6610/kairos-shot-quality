@@ -1,5 +1,8 @@
 acbkit turns SkillCorners bball open data into tidy quryable tables, to be able to analyze it efficiently
 
+**Units:** all outputs are in feet (ft, ft/s, ft/s², ft²), as SkillCorner delivers
+the data, with time in seconds.
+
 ## Issues 
 The ball is never detected. isDetected is 0.0 on every ball frame in every game checked. The ball's position is always extrapolated, never a direct observation — which matters if you were planning to use release height, since that number is entirely model output. Ball z runs −5.4 to 19 ft; the docs mention slight negatives from calibration noise, but five feet below the floor is more than slight.
 

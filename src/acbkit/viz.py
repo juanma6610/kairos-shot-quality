@@ -168,7 +168,7 @@ def voronoi(cells: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
     Parameters
     ----------
     cells
-        Rows of `Space.voronoi()` or `Space.attacking_half_voronoi()` for one
+        Rows of `Control.voronoi()` or `Control.attacking_half_voronoi()` for one
         frame. Draw it under `snapshot` so the players sit on their cells.
     **kwargs
         Passed to `Axes.fill`, e.g. `alpha`.

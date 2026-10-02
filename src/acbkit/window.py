@@ -61,13 +61,7 @@ def clock_seconds(t: str | float) -> float:
         ) from None
 
 
-def window(
-    tracking: pl.LazyFrame,
-    event: dict,
-    *,
-    before: float = 0.0,
-    after: float = 0.0,
-) -> pl.LazyFrame:
+def window(tracking: pl.LazyFrame, event: dict, *, before: float = 0.0, after: float = 0.0,) -> pl.LazyFrame:
     """The frames spanning one event, padded by `before`/`after` seconds.
 
     Restricted to the event's own `gameId` when it carries one, so this is safe on
@@ -94,14 +88,7 @@ def window(
     return frames
 
 
-def windows(
-    tracking: pl.LazyFrame,
-    events: pl.DataFrame,
-    *,
-    before: float = 0.0,
-    after: float = 0.0,
-    frame: str = "startFrame",
-) -> pl.LazyFrame:
+def windows( tracking: pl.LazyFrame, events: pl.DataFrame, *, before: float = 0.0, after: float = 0.0, frame: str = "startFrame",) -> pl.LazyFrame:
     """The frames around N events: one row per player per frame per event.
 
     Parameters

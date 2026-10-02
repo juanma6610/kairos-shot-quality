@@ -255,8 +255,8 @@ def test_speed_profile_and_zone_shares(real_cache):
     k = Kinematics(Season(real_cache).tracked.tracking)
     prof = k.speed_profile()
     assert prof.height == 202 and prof["SD"].null_count() == 24
-    z = k.speed_zones(prof).collect().drop_nulls("zone")
-    share = z.group_by("zone").agg(pl.col("seconds").sum() / z["seconds"].sum())
+    z = k.speed_zones(prof).collect().drop_nulls("speedZone")
+    share = z.group_by("speedZone").agg(pl.col("seconds").sum() / z["seconds"].sum())
     share = dict(share.rows())
     assert share["standing-walking-jogging"] == pytest.approx(0.9436, abs=0.001)
     assert share["sprint"] == pytest.approx(0.0024, abs=0.0005)
@@ -282,11 +282,11 @@ def test_zone_reproduces_skillcorners_shot_regions(real_cache):
     """Labelled from position alone, 98.6% of the 1,433 located shots get the
     `region` SkillCorner gave them; the rest sit within inches of a line."""
     from acbkit.load import Season
-    from acbkit.models.space import zone
+    from acbkit.models.space import court_zone
 
     shots = (Season(real_cache).tracked.shots.filter(pl.col("location").is_not_null())
              .with_columns(x=pl.col("location").list.get(0), y=pl.col("location").list.get(1)))
-    got = shots.select("region", z=zone(pl.col("x"), pl.col("y")).cast(pl.String))
+    got = shots.select("region", z=court_zone(pl.col("x"), pl.col("y")).cast(pl.String))
     assert got.height == 1433
     assert (got["z"] == got["region"]).mean() == pytest.approx(0.986, abs=0.001)
 

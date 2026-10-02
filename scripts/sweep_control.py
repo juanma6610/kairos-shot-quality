@@ -1,4 +1,4 @@
-"""Fit CONTROL_SCALE for `acbkit.models.space.Space.court_control` on rebounds.
+"""Fit CONTROL_SCALE for `acbkit.models.control.Control.court_control` on rebounds.
 
     uv run python scripts/sweep_control.py
 
@@ -15,8 +15,8 @@ import polars as pl
 from scipy.optimize import minimize
 
 from acbkit.load import season
+from acbkit.models.control import Control
 from acbkit.models.kinematics import time_to_reach
-from acbkit.models.space import Space
 
 
 def main() -> None:
@@ -26,7 +26,7 @@ def main() -> None:
            .select("shotId", rx=pl.col("location").list.get(0), ry=pl.col("location").list.get(1),
                    offensive=~pl.col("defensive")))
     shots = t.shots.join(reb, left_on="id", right_on="shotId")
-    at_release = (Space(t.event_windows(shots, before=0.2, after=0.2))._with_velocity()
+    at_release = (Control(t.event_windows(shots, before=0.2, after=0.2))._with_velocity()
                   .filter(pl.col("frameOffset") == 0).collect()
                   .join(shots.select(eventId="id", rx="rx", ry="ry", offensive="offensive"), on="eventId")
                   .with_columns(T=time_to_reach(pl.col("x"), pl.col("y"), pl.col("vx"), pl.col("vy"),

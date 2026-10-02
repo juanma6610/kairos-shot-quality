@@ -306,7 +306,7 @@ PROFILE = pl.DataFrame({"playerId": [1], "M": [20.0], "SD": [2.0]})   # bounds 1
                                          (17.0, "moderate"), (19.0, "high"), (21.0, "sprint")])
 def test_speed_falls_in_the_players_own_zone(speed, zone):
     z = Kinematics(track(line(40, step=speed / FPS)).lazy()).speed_zones(PROFILE).collect()
-    assert z["zone"].to_list() == [zone]
+    assert z["speedZone"].to_list() == [zone]
     observed = 40 - 2 * K_VELOCITY
     assert z["seconds"].item() == pytest.approx(observed / FPS)
     assert z["distance"].item() == pytest.approx(observed / FPS * speed)
@@ -314,7 +314,7 @@ def test_speed_falls_in_the_players_own_zone(speed, zone):
 
 def test_a_player_without_a_profile_keeps_their_time_under_a_null_zone():
     z = Kinematics(track(line(40), player=2).lazy()).speed_zones(PROFILE).collect()
-    assert z["zone"].is_null().all() and z["seconds"].item() > 0
+    assert z["speedZone"].is_null().all() and z["seconds"].item() > 0
 
 
 # ----------------------------------------------------------------- summary

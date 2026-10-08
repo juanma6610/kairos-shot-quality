@@ -321,12 +321,12 @@ def test_a_player_without_a_profile_keeps_their_time_under_a_null_zone():
 
 def test_player_load_is_the_total_change_in_acceleration_in_g_over_100():
     """One 4 m/s^2 burst: acceleration rises by 4 and falls by 4, 8 m/s^2 in all."""
-    s = Kinematics(track(burst(4.0)).lazy()).summary().collect()
+    s = Kinematics(track(burst(4.0)).lazy()).workload_summary().collect()
     assert s["playerLoad2D"].item() == pytest.approx(8 / 9.80665 / 100, rel=1e-3)
 
 
 def test_steady_running_has_no_load_and_no_efforts():
-    s = Kinematics(track(line(80)).lazy()).summary().collect()
+    s = Kinematics(track(line(80)).lazy()).workload_summary().collect()
     assert s["playerLoad2D"].item() == pytest.approx(0.0, abs=1e-9)
     assert s.select("accelerations", "decelerations", "changesOfDirection").row(0) == (0, 0, 0)
 
@@ -337,7 +337,7 @@ def test_the_three_clocks():
     frames = in_play(track(line(80)).with_columns(
         gameClock=pl.when(pl.col("frameIdx") < 40).then(600 - pl.col("frameIdx") * 0.04)
                     .otherwise(600 - 40 * 0.04)))
-    s = Kinematics(frames.lazy()).summary().collect()
+    s = Kinematics(frames.lazy()).workload_summary().collect()
     assert s["courtMinutes"].item() == pytest.approx(80 / FPS / 60)
     assert s["playingMinutes"].item() == pytest.approx(40 / FPS / 60)
     assert K_VELOCITY + K_ACCELERATION == 5
@@ -347,7 +347,7 @@ def test_the_three_clocks():
 def test_rates_count_play_only():
     """The same burst, once in play and once with the clock stopped: both are in
     the total, only the first in the rate."""
-    live = Kinematics(track(burst(4.0)).lazy()).summary().collect().row(0, named=True)
+    live = Kinematics(track(burst(4.0)).lazy()).workload_summary().collect().row(0, named=True)
     assert live["accelerations"] == 1
     assert live["accelerationsPerMin"] == pytest.approx(1 / live["observedPlayingMinutes"])
     assert live["distancePerMin"] == pytest.approx(live["distance"] / live["playingMinutes"])
@@ -355,7 +355,7 @@ def test_rates_count_play_only():
     stopped = in_play(track(burst(4.0))
                       .with_columns(gameClock=pl.when(pl.col("frameIdx").is_between(30, 80))
                                                 .then(pl.lit(500.0)).otherwise("gameClock")))
-    dead = Kinematics(stopped.lazy()).summary().collect().row(0, named=True)
+    dead = Kinematics(stopped.lazy()).workload_summary().collect().row(0, named=True)
     assert dead["accelerations"] == 1 and dead["accelerationsPerMin"] == 0
     assert dead["distancePerMin"] < dead["distance"] / dead["playingMinutes"]
 
@@ -364,7 +364,7 @@ def test_summary_needs_in_play():
     from acbkit.models.model import ModelError
 
     with pytest.raises(ModelError, match="inPlay"):
-        Kinematics(track(line(40)).drop("inPlay").lazy()).summary()
+        Kinematics(track(line(40)).drop("inPlay").lazy()).workload_summary()
 
 
 # ------------------------------------------------------------ time to reach
@@ -396,3 +396,36 @@ def test_time_to_reach_works_on_every_input_type():
     df = pl.DataFrame({"x": [0.0], "tx": [10.0]})
     col = df.select(t=time_to_reach(pl.col("x"), 0.0, 0.0, 0.0, pl.col("tx"), 0.0))["t"].item()
     assert arr.tolist() == pytest.approx([one, one]) and col == pytest.approx(one)
+
+
+# ------------------------------------------------------------- arrival time
+
+def test_arrival_from_rest_solves_the_fujimura_equation():
+    import math
+
+    from acbkit.models.kinematics import ACCELERATION_TIME as tau
+    from acbkit.models.kinematics import TOP_SPEED, arrival_time
+
+    t = float(arrival_time(0.0, 0.0, 0.0, 0.0, 30.0, 40.0))     # 50 ft away
+    assert TOP_SPEED * (t - tau * (1 - math.exp(-t / tau))) == pytest.approx(50.0, abs=0.01)
+    assert t > 50.0 / TOP_SPEED                                   # slower than at top speed throughout
+
+
+def test_momentum_carries_a_player_past_the_point_behind_them():
+    from acbkit.models.kinematics import arrival_time
+
+    toward = arrival_time(0.0, 0.0, 15.0, 0.0, 20.0, 0.0)
+    away = arrival_time(0.0, 0.0, -15.0, 0.0, 20.0, 0.0)
+    still = arrival_time(0.0, 0.0, 0.0, 0.0, 20.0, 0.0)
+    assert toward < still < away
+
+
+def test_arrival_time_broadcasts_players_against_points():
+    import numpy as np
+
+    from acbkit.models.kinematics import arrival_time
+
+    t = arrival_time(np.zeros(3), np.zeros(3), np.zeros(3), np.zeros(3),
+                     np.array([[10.0], [20.0]]), np.zeros((2, 1)))
+    assert t.shape == (2, 3) and (t[1] > t[0]).all()
+    assert arrival_time(0.0, 0.0, 0.0, 0.0, 1e4, 0.0, horizon=10.0) == pytest.approx(10.0)

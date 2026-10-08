@@ -7,6 +7,7 @@ import pytest
 from acbkit.court import (
     FIBA,
     Court,
+    distance,
     distance_to_hoop,
     grid,
     in_paint,
@@ -60,7 +61,7 @@ def test_distance_grows_with_y_as_well_as_x():
     assert distance_to_hoop(FIBA.hoop_x, 20.0) > distance_to_hoop(FIBA.hoop_x, 5.0)
 
 
-def test_is_inside_rejects_the_bench_detections():
+def test_is_inside_rejects_positions_past_the_lines():
     assert is_inside(0.0, 0.0)
     assert not is_inside(59.9, 0.0)        # tracking reaches x +/- 59.98
     assert is_inside(59.9, 0.0, margin=15.0)
@@ -119,3 +120,10 @@ def test_grid_rounds_the_step_to_fit_and_reshapes_to_an_image():
     image_x = points[:, 0].reshape(ny, nx)
     assert (image_x[0] == image_x[-1]).all()             # x varies along a row
     assert (abs(image_x[:, 0] + FIBA.x_limit - FIBA.length / nx / 2) < 1e-9).all()
+
+
+def test_distance_works_on_floats_arrays_and_expressions():
+    assert distance(0.0, 0.0, 3.0, 4.0) == 5.0
+    assert distance(np.zeros(2), np.zeros(2), np.array([3.0, 6.0]), np.array([4.0, 8.0])).tolist() == [5.0, 10.0]
+    df = pl.DataFrame({"x": [0.0], "y": [0.0], "tx": [3.0], "ty": [4.0]})
+    assert df.select(distance(pl.col("x"), pl.col("y"), pl.col("tx"), pl.col("ty"))).item() == 5.0

@@ -84,6 +84,7 @@ def _events(game_id: int) -> dict:
                 # against a schema reality does not have. Varied independently of
                 # `fouled` so the two can be told apart.
                 "three": False, "outcome": n < 2, "fouled": n % 2 == 0,
+                "assisted": False, "blocked": False,
                 "distance": 5.0, "shotType": "layup", "contested": False,
                 "closestDefId": 201 if team == HOME_TEAM else 101,
                 "closestDefDist": 3.0,
@@ -143,6 +144,18 @@ def _events(game_id: int) -> dict:
             ((1, 4, HOME_TEAM), (4, 7, AWAY_TEAM)))
     ]
 
+    # Chances, half-open like possessions but with a gap: home's 1-4 and away's
+    # 5-7, so frame 4 (between them) and frames 0 and 7 have no chance.
+    chances = [
+        {"id": f"chance-{game_id}-{period}-{i}", "gameId": game_id,
+         "season": "2025-2026", "period": period,
+         "possessionId": f"possession-{game_id}-{period}-{i}",
+         "startFrame": start, "endFrame": end,
+         "offTeamId": team, "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM}
+        for period in PERIODS
+        for i, (start, end, team) in enumerate(((1, 4, HOME_TEAM), (5, 7, AWAY_TEAM)))
+    ]
+
     # Touches inside the possessions: home's 101 holds frames 1-3 (guarded by 201),
     # away's 201 holds 5-6 (guarded by 101). Frame 4 is the ball in the air, frames
     # 0 and 7 lie outside any possession. `endFrame` is the last frame held.
@@ -156,9 +169,41 @@ def _events(game_id: int) -> dict:
             ((1, 3, 101, 201, HOME_TEAM), (5, 6, 201, 101, AWAY_TEAM)))
     ]
 
+    # Matchups, closed spans. Home attacks 1-3: 201 guards 101 through frame 4 —
+    # past the possession, so frame 4 (away attacking) must come back blank; 202
+    # guards 102 on 1-2, then switches to 101 on 2-3, the switch winning frame 2.
+    # Away attacks 4-6: 101 guards 201. Frames 0 and 7 have no matchup.
+    matchups = [
+        {"id": f"matchup-{game_id}-{period}-{i}", "gameId": game_id, "season": "2025-2026",
+         "period": period, "chanceId": f"chance-{game_id}-{period}-0",
+         "possessionId": f"possession-{game_id}-{period}-0",
+         "startFrame": start, "endFrame": end, "defPlayerId": defender, "offPlayerId": attacker}
+        for period in PERIODS
+        for i, (start, end, defender, attacker) in enumerate(
+            ((1, 4, 201, 101), (1, 2, 202, 102), (2, 3, 202, 101), (4, 6, 101, 201)))
+    ]
+
+    # The box score around the shots: home's period-1 basket is an and-one (fouled
+    # by 201, free throw made), away's period-2 miss is rebounded by home, and away
+    # turns it over once. Points: home 2 + 1, away 2 — the `matches.json` score.
+    def instant(kind: str, frame: int, team: int, **row) -> dict:
+        return {"id": f"{kind}-{game_id}-1-0", "gameId": game_id, "season": "2025-2026",
+                "period": 1, "frame": frame, "offTeamId": team,
+                "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM, **row}
+    box = {
+        "free_throws": [instant("free_throw", 4, HOME_TEAM, shooterId=101, outcome=True)],
+        "fouls": [instant("foul", 3, HOME_TEAM, foulerId=201, fouledId=101,
+                          foulerTeamId=AWAY_TEAM, fouledTeamId=HOME_TEAM, shooting=True)],
+        "rebounds": [instant("rebound", 6, AWAY_TEAM, teamId=HOME_TEAM, rebounderId=101,
+                             defensive=True, rebounded=True, fgReb=True)],
+        "turnovers": [instant("turnover", 6, AWAY_TEAM, turnedOverId=201,
+                              stealerId=101, teamId=AWAY_TEAM, teamTo=False)],
+    }
+
     return {"shots": shots, "picks": picks, "closeouts": closeouts, "touches": touches,
+            "matchups": matchups, **box,
             "passes": passes, "chance_players": chance_players,
-            "possessions": possessions,
+            "possessions": possessions, "chances": chances,
             "timeouts": []}   # empty table on purpose
 
 
@@ -198,7 +243,7 @@ def mini(tmp_path_factory) -> Source:
         {"id": game_id, "date_time": "2025-10-11T19:00:00Z",
          "home_team": {"id": HOME_TEAM, "name": "Home BC"},
          "away_team": {"id": AWAY_TEAM, "name": "Away BC"},
-         "home_score": 83, "away_score": 68, "competition_id": 8,
+         "home_score": 3, "away_score": 2, "competition_id": 8,
          "competition_name": "Liga ACB", "season_id": 51,
          "competition_edition_id": 211, "season": "2025-2026", "status": "closed"}
         for game_id in GAME_IDS]))

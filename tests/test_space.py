@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 
 from acbkit.models.model import ModelError
-from acbkit.models.space import Space
+from acbkit.models.space import LANE_OPEN_DISTANCE, Space
 
 #: Four players on the corners of a 10 x 10 square and one in the middle.
 SQUARE = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 10.0), (5.0, 5.0)]
@@ -249,3 +249,74 @@ def test_zones_say_whether_the_ball_was_live():
 def test_occupancy_needs_in_play():
     with pytest.raises(ModelError, match="inPlay"):
         Space(ten(SPREAD_OUT, MIRROR).lazy()).zone_occupancy()
+
+
+# ------------------------------------------------------------ passing lanes
+
+#: Handler 100 at the origin; teammates 20 ft away along both axes.
+PASSERS = [(0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (-20.0, 0.0), (0.0, -20.0)]
+FAR = [(40.0, 40.0), (-40.0, 40.0), (40.0, -40.0), (-40.0, -40.0), (45.0, 0.0)]
+
+
+def lanes(defence, *, handler=100, on_ball=None, off_team=10) -> dict[int, dict]:
+    frames = pl.concat([frame(PASSERS, team=10, off_team=off_team),
+                        frame(defence, team=20, off_team=off_team)])
+    frames = frames.with_columns(ballHandlerId=pl.lit(handler, dtype=pl.Int64),
+                                 ballDefenderId=pl.lit(on_ball, dtype=pl.Int64))
+    out = Space(frames.lazy()).passing_lanes().collect()
+    return {r["receiverId"]: r for r in out.iter_rows(named=True)}
+
+
+def test_four_lanes_from_the_handler():
+    got = lanes(FAR)
+    assert sorted(got) == [101, 102, 103, 104]
+    assert {r["passerId"] for r in got.values()} == {100}
+    assert got[101]["laneLength"] == pytest.approx(20.0)
+
+
+def test_a_defender_in_the_lane_is_measured_to_the_line():
+    got = lanes([(10.0, 1.0)] + FAR[1:])            # defender 200 midway, 1 ft off
+    lane = got[101]
+    assert lane["laneDefenderId"] == 200
+    assert lane["laneDistance"] == pytest.approx(1.0) and lane["laneT"] == pytest.approx(0.5)
+
+
+def test_a_defender_past_the_receiver_is_measured_to_the_receiver():
+    got = lanes([(23.0, 4.0)] + FAR[1:])            # denying 101 from behind
+    lane = got[101]
+    assert lane["laneT"] == 1.0 and lane["laneDistance"] == pytest.approx(5.0)
+
+
+def test_a_tie_goes_to_the_lower_defender_id():
+    got = lanes([(10.0, 1.0), (10.0, -1.0)] + FAR[2:])
+    assert got[101]["laneDefenderId"] == 200
+
+
+def test_the_on_ball_defender_is_left_out():
+    """Standing at the passer, they would be nearest every lane; the ball is past them."""
+    got = lanes([(1.0, 1.0), (10.0, 5.0)] + FAR[2:], on_ball=200)
+    assert got[101]["laneDefenderId"] == 201
+    assert got[101]["laneDistance"] == pytest.approx(5.0)
+    assert all(r["laneDefenderId"] != 200 for r in got.values())
+
+
+def test_a_lane_is_open_beyond_the_threshold():
+    shut = lanes([(10.0, LANE_OPEN_DISTANCE - 0.5)] + FAR[1:])
+    open_ = lanes([(10.0, LANE_OPEN_DISTANCE + 0.5)] + FAR[1:])
+    assert not shut[101]["laneOpen"] and open_[101]["laneOpen"]
+
+
+def test_no_handler_no_lanes():
+    frames = pl.concat([frame(PASSERS, team=10), frame(FAR, team=20)]).with_columns(
+        ballHandlerId=pl.lit(None, dtype=pl.Int64), ballDefenderId=pl.lit(None, dtype=pl.Int64))
+    assert Space(frames.lazy()).passing_lanes().collect().height == 0
+
+
+def test_the_handler_not_off_team_decides_who_passes():
+    """At a possession boundary `offTeamId` can name the other team."""
+    assert sorted(lanes(FAR, off_team=20)) == [101, 102, 103, 104]
+
+
+def test_passing_lanes_need_the_handler():
+    with pytest.raises(ModelError, match="ballHandlerId"):
+        Space(ten(SPREAD_OUT, MIRROR).lazy()).passing_lanes()

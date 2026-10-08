@@ -19,16 +19,33 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property
 
+import numpy as np
 import polars as pl
 
-from acbkit.court import FT_PER_M
-from acbkit.models.model import Model, ModelError
+from acbkit.court import FT_PER_M, distance
+from acbkit.models.model import Model
 from acbkit.window import FPS
 
-__all__ = ["COD_MIN_SPEED", "EFFORT_MIN_FRAMES", "EFFORT_THRESHOLD", "K_ACCELERATION",
-            "K_VELOCITY","MAX_PRED_ERROR","PEAK_FRAMES","PROFILE_MIN_FRAMES",
-            "PROFILE_MIN_QUARTERS", "REACTION_TIME", "SPEED_ZONES", "TOP_SPEED",
-            "G","Kinematics","time_to_reach",]
+__all__ = [
+    "ACCELERATION_TIME",
+    "COD_MIN_SPEED",
+    "EFFORT_MIN_FRAMES",
+    "EFFORT_THRESHOLD",
+    "K_ACCELERATION",
+    "K_VELOCITY",
+    "MAX_PRED_ERROR",
+    "PEAK_FRAMES",
+    "PROFILE_MIN_FRAMES",
+    "PROFILE_MIN_QUARTERS",
+    "REACTION_TIME",
+    "SPEED_ZONES",
+    "TOP_SPEED",
+    "G",
+    "Kinematics",
+    "arrival_time",
+    "oriented_velocity",
+    "time_to_reach",
+]
 
 # Chosen by `scripts/sweep_kinematics.py` over all games, by the rules in its
 # docstring; rerun it before changing any of these.
@@ -101,11 +118,22 @@ REACTION_TIME = 0.07
 #: model calls the fastest 1% impossible. Below sprint peaks, because it is how
 #: fast players typically get somewhere, not how fast they can run.
 TOP_SPEED = 5.26 * FT_PER_M
+#: PROVISIONAL. Fujimura and Sugihara's time constant, in seconds, for
+#: `arrival_time`: from rest a player reaches 63% of TOP_SPEED in this time,
+#: starting at 3.8 m/s^2. Best held-out log-loss on who passed within 3 ft of a
+#: random point first, 95,109 contests (`scripts/sweep_control.py`). Players
+#: have no reason to go to a random point, so that partly scores where they were
+#: already heading, which favours long time constants. On 629 rebounds, a real
+#: contest, the model beats Spearman's at every value tried, but log-loss is
+#: still falling at 2 s. The motion model is settled; this value is not. Refit
+#: on real contests when there are enough. TOP_SPEED is reused: the fit is
+#: flat in it.
+ACCELERATION_TIME = 1.4
 
 
 @dataclass(frozen=True)
 class Kinematics(Model):
-    """Distance, velocity and acceleration of players, never across a gap.
+    """Distance, velocity and acceleration of players.
 
     Takes camera frame or oriented frames, whole games or event windows.
     Velocity and acceleration mask undetected frames and those whose predError
@@ -136,11 +164,10 @@ class Kinematics(Model):
         a tracking dropout, a substitution. The id is unique across the whole
         frame, so differencing over `segment` alone never crosses a gap.
         """
-        cols = self.columns
         frames = self.frames
-        if "sign" in cols:
+        if "sign" in self.columns:
             # Undo `orient`: the sign is +/-1, so multiplying again restores it.
-            flip = [c for c in ("x", "y", "ballX", "ballY") if c in cols]
+            flip = [c for c in ("x", "y", "ballX", "ballY") if c in self.columns]
             frames = frames.with_columns(pl.col(flip) * pl.col("sign")).drop("sign")
         keys = self._player_keys()
         frames = (frames.sort(*keys, "frameIdx")
@@ -168,10 +195,10 @@ class Kinematics(Model):
 
     def _bad(self) -> pl.Expr:
         """True on frames whose position is too uncertain to differentiate."""
-        cols, bad = self.columns, pl.lit(False)
-        if "isDetected" in cols:
+        bad =  pl.lit(False)
+        if "isDetected" in self.columns:
             bad = bad | ~pl.col("isDetected")
-        if self.max_pred_error is not None and "predError" in cols:
+        if self.max_pred_error is not None and "predError" in self.columns:
             bad = bad | (pl.col("predError") > self.max_pred_error)
         return bad
 
@@ -184,9 +211,11 @@ class Kinematics(Model):
         untouched.
         """
         c = pl.when(self._bad()).then(None).otherwise(pl.col(col)) if mask else pl.col(col)
-        gap = pl.any_horizontal([c.shift(j).is_null() for j in range(-k, k + 1)])
-        diff = (c.shift(-k) - c.shift(k)) / (2 * k / FPS)
-        return pl.when(gap).then(None).otherwise(diff).over("segment")
+        valid = c.is_null().cast(pl.UInt8).rolling_max(2 * k + 1, center=True) == 0
+
+        dt= (2 * k / FPS)
+        diff = (c.shift(-k) - c.shift(k)) / dt
+        return pl.when(valid).then(diff).over("segment")
 
     def velocity(self) -> pl.LazyFrame:
         """Per-frame velocity in ft/s.
@@ -196,10 +225,9 @@ class Kinematics(Model):
         gap is reported as unknown, never bridged. `x` and `y` are returned as
         they came. `trackedSpeed` is the computed one; SkillCorner's `speed` is left alongside.
         """
-        k = self.k_velocity
         return (self.frames_by_segment
-                .with_columns(vx=self._central("x", k, mask=True),
-                              vy=self._central("y", k, mask=True))
+                .with_columns(vx=self._central("x", self.k_velocity, mask=True),
+                              vy=self._central("y", self.k_velocity, mask=True))
                 .with_columns(trackedSpeed=(pl.col("vx") ** 2 + pl.col("vy") ** 2).sqrt()))
 
     def acceleration(self) -> pl.LazyFrame:
@@ -218,14 +246,12 @@ class Kinematics(Model):
         of direction. The two split `accel`: accel^2 = dSpeed^2 + aPerp^2, to a
         median 0.05 m/s^2 on the real data.
         """
-        k = self.k_acceleration
         return (self.velocity()
-                .with_columns(ax=self._central("vx", k), ay=self._central("vy", k),
-                              dSpeed=self._central("trackedSpeed", k))
+                .with_columns(ax=self._central("vx", self.k_acceleration), ay=self._central("vy", self.k_acceleration),
+                              dSpeed=self._central("trackedSpeed", self.k_acceleration))
                 .with_columns(accel=(pl.col("ax") ** 2 + pl.col("ay") ** 2).sqrt(),
                               aPerp=pl.when(pl.col("trackedSpeed") > 0).then(
-                                  (pl.col("vx") * pl.col("ay") - pl.col("vy") * pl.col("ax"))
-                                  / pl.col("trackedSpeed"))))
+                                  (pl.col("vx") * pl.col("ay") - pl.col("vy") * pl.col("ax")) / pl.col("trackedSpeed"))))
 
 
     def accelerations(self) -> pl.LazyFrame:
@@ -252,8 +278,7 @@ class Kinematics(Model):
         ft/s^2. Prefer `headingChange`: most spikes left in the data are sideways,
         and a sum over the run shrugs them off where `peak` does not.
         """
-        on = ((pl.col("aPerp").abs() > self.effort_threshold)
-              & (pl.col("trackedSpeed") > self.cod_min_speed))
+        on = ((pl.col("aPerp").abs() > self.effort_threshold) & (pl.col("trackedSpeed") > self.cod_min_speed))
         omega = pl.col("aPerp") / pl.col("trackedSpeed")              # rad/s
         return _runs(self.acceleration(), on, self.effort_min_frames,
                      headingChange=(omega.sum() / FPS).degrees(),
@@ -311,23 +336,15 @@ class Kinematics(Model):
                 .sort("gameId", "playerId", "speedZone"))
 
 
-    def summary(self) -> pl.LazyFrame:
+    def workload_summary(self) -> pl.LazyFrame:
         """Workload per player per game, with rates per playing minute.
 
-        Totals — `distance`, the effort counts, `playerLoad2D` — cover all court
-        time. Rates cover play only: in-play distance, load and efforts that start
-        in play, over in-play minutes. Numerator and denominator match, and a
-        playing minute is what box-score minutes and per-40 stats count.
+        Totals cover all court time; rates cover play only (`inPlay`).
 
-        - `courtMinutes`: on court, ball live or dead. 5,531 player-minutes over
-          the ten games; context only.
-        - `playingMinutes`: the clock running, 3,941 — 10 games x 40 min x 10
-          players, plus one overtime. `distancePerMin` divides by it.
-        - `observedPlayingMinutes`: playing minutes with an acceleration. Efforts
-          and load can only be seen there, so their rates divide by it.
-
-        Dead-ball time is 29% of court time but 17% of distance and 6-8% of
-        efforts, at a median 0.69 m/s: counting it would dilute every rate.
+        - `courtMinutes`: on court, ball live or dead.
+        - `playingMinutes`: clock running; `distancePerMin` divides by it.
+        - `observedPlayingMinutes`: playing minutes with an acceleration; effort
+          and load rates divide by it, since only there can they be seen.
 
         `playerLoad2D` is Catapult's PlayerLoad [2]_ without the vertical axis:
         sum of sqrt(dax^2 + day^2) / 100, acceleration in g, frame to frame.
@@ -341,20 +358,22 @@ class Kinematics(Model):
         ModelError
             If the frames carry no `inPlay`, which the cache stamps on tracking.
         """
-        if "inPlay" not in self.columns:
-            raise ModelError(
-                "summary needs `inPlay` to tell play from dead ball; tracking "
-                "from `game.tracking` or `season.tracked.tracking` carries it.")
+        self._cols_required("inPlay", method="workload_summary")
         keys = ["gameId", "playerId", "teamId"]
         play = pl.col("inPlay")
+        seen = pl.col("observedPlayingMinutes")
+
+        mins_scale = FPS * 60.0
+        load_scale = 1.0 / (G * 100.0)
+
         per_frame = self.acceleration().with_columns(
             _step=(pl.col("x").diff() ** 2 + pl.col("y").diff() ** 2).sqrt().over("segment"),
-            _load=((pl.col("ax").diff() ** 2 + pl.col("ay").diff() ** 2).sqrt()
-                   .over("segment") / G / 100))
+            _load=((pl.col("ax").diff() ** 2 + pl.col("ay").diff() ** 2).sqrt().over("segment") * load_scale))
+        
         out = per_frame.group_by(keys).agg(
-            courtMinutes=pl.len() / FPS / 60,
-            playingMinutes=play.sum() / FPS / 60,
-            observedPlayingMinutes=(play & pl.col("accel").is_not_null()).sum() / FPS / 60,
+            courtMinutes=pl.len() / mins_scale,
+            playingMinutes=play.sum() / mins_scale,
+            observedPlayingMinutes=(play & pl.col("accel").is_not_null()).sum() / mins_scale,
             distance=pl.col("_step").sum(),
             playerLoad2D=pl.col("_load").sum(),
             _playDistance=pl.col("_step").filter(play).sum(),
@@ -363,18 +382,17 @@ class Kinematics(Model):
                    "decelerations": self.decelerations(),
                    "changesOfDirection": self.changes_of_direction()}
         for name, runs in efforts.items():
-            out = out.join(runs.group_by(keys).agg(pl.len().alias(name),
-                                                   play.sum().alias(f"_play_{name}")),
-                           on=keys, how="left")
-        seen = pl.col("observedPlayingMinutes")
-        return (out
-                .with_columns(pl.col(*efforts, *(f"_play_{n}" for n in efforts)).fill_null(0))
-                .with_columns(
-                    distancePerMin=pl.col("_playDistance") / pl.col("playingMinutes"),
-                    **{f"{n}PerMin": pl.col(f"_play_{n}") / seen for n in efforts},
-                    playerLoad2DPerMin=pl.col("_playLoad") / seen)
-                .drop(pl.selectors.starts_with("_"))
-                .sort(keys))
+            effort_agg = runs.group_by(keys).agg(pl.len().alias(name),play.sum().alias(f"_play_{name}"))
+            out = out.join(effort_agg, on=keys, how="left")
+
+        return (out.with_columns(distancePerMin=pl.col("_playDistance") / pl.col("playingMinutes"),
+                                    playerLoad2DPerMin=pl.col("_playLoad") / seen,
+                                    **{name: pl.col(name).fill_null(0) for name in efforts},
+                                    **{f"{name}PerMin": pl.col(f"_play_{name}").fill_null(0) / seen for name in efforts},
+                                )
+                    .drop(pl.selectors.starts_with("_"))
+                    .sort(keys)
+                )
 
 def _peak(col: str) -> pl.Expr:
     """The value of largest magnitude, sign kept."""
@@ -421,14 +439,24 @@ def _runs(frames: pl.LazyFrame, on: pl.Expr, min_frames: int,
             .drop("segment", "_run")
             .sort(*keys, "startFrame"))
 
-#
-# TODO
-# Speed profile per game, as the method intends, once players appear in enough
-# tracked games (>= PROFILE_MIN_QUARTERS each): one maximum per game instead of
-# per quarter. Today 180 of 205 players have a single game, so `speed_profile`
-# groups by quarter; switch the first `group_by` to ("gameId", "playerId") and
-# raise PROFILE_MIN_FRAMES to a game's worth. Rerun the zone-share integration
-# test afterwards — its numbers will move.
+def oriented_velocity(frames: pl.LazyFrame, keys: list[str]) -> pl.LazyFrame:
+    """Oriented frames with `vx`, `vy` added, in ft/s, in the same frame as `x`, `y`.
+
+    Differenced in the camera frame by `Kinematics`, then flipped by each
+    frame's own sign — never differenced from oriented positions, where every
+    change of possession is a court-length jump. Every position is used:
+    masking undetected frames suits load, not space or pressure. Where velocity
+    cannot be had — the ends of a run of frames — it is 0, so pad windows by
+    `K_VELOCITY` frames either side.
+
+    `keys` identify a frame, as `Model._frame_keys` gives them.
+    """
+    player = [*keys, "playerId"]
+    unmasked = frames.with_columns(isDetected=pl.lit(True)).drop("predError", strict=False)
+    v = Kinematics(unmasked).velocity().select(*player, "vx", "vy")
+    return (frames
+            .join(v, on=player, how="left")
+            .with_columns((pl.col(c) * pl.col("sign")).fill_null(0.0) for c in ("vx", "vy")))
 
 
 def time_to_reach(x, y, vx, vy, tx, ty, *, reaction: float = REACTION_TIME,
@@ -437,11 +465,45 @@ def time_to_reach(x, y, vx, vy, tx, ty, *, reaction: float = REACTION_TIME,
 
     The player coasts on their current velocity for `reaction` seconds, then runs
     straight to the target at `top_speed` — Spearman's motion model, with both
-    constants measured on these players rather than taken from football. Feet
-    and ft/s; any frame, as long as positions and velocity share it. Plain
-    arithmetic, so it works on floats, numpy arrays and polars expressions.
+    constants measured on these players.
 
-    Nothing is reached sooner than `reaction` except the coasting point itself.
     """
     ex, ey = x + vx * reaction, y + vy * reaction
-    return reaction + ((tx - ex) ** 2 + (ty - ey) ** 2) ** 0.5 / top_speed
+    return reaction + distance(ex, ey, tx, ty) / top_speed
+
+
+def arrival_time(x, y, vx, vy, tx, ty, *, tau: float = ACCELERATION_TIME,
+                 top_speed: float = TOP_SPEED, horizon: float = 10.0) -> np.ndarray:
+    """Seconds for a player at `(x, y)`, moving at `(vx, vy)`, to reach `(tx, ty)`.
+
+    Fujimura and Sugihara's (2005) motion model: the player accelerates toward
+    the target against a resistance, dv/dt = (top_speed * u - v) / tau, so they
+    carry their momentum and cannot turn or speed up at once. Where they can be
+    after t seconds is a disc: centre (x, y) + (vx, vy) * g, radius
+    top_speed * (t - g), with g = tau * (1 - exp(-t / tau)). The arrival time is
+    when the disc first covers the target, found by bisection.
+
+    Numpy arrays that broadcast, not polars expressions. Targets out of reach
+    within `horizon` seconds get `horizon`. Bisection finds *a* crossing, not
+    always the first: a point a fast player would run through and overshoot can
+    get the later time, 0.07% of real contests, changing the winner in 0.3%.
+    """
+    x, y, vx, vy, tx, ty = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (x, y, vx, vy, tx, ty)))
+    dx, dy = tx - x, ty - y
+    lo, hi = np.zeros(dx.shape), np.full(dx.shape, horizon)
+    for _ in range(16):                                     # horizon / 2^16: 1.5e-4 s at 10 s
+        t = (lo + hi) / 2
+        g = tau * (1 - np.exp(-t / tau))
+        inside = (dx - vx * g) ** 2 + (dy - vy * g) ** 2 <= (top_speed * (t - g)) ** 2
+        hi, lo = np.where(inside, t, hi), np.where(inside, lo, t)
+    return hi
+
+
+#
+# TODO
+# Speed profile per game, as the method intends, once players appear in enough
+# tracked games (>= PROFILE_MIN_QUARTERS each): one maximum per game instead of
+# per quarter. Today 180 of 205 players have a single game, so `speed_profile`
+# groups by quarter; switch the first `group_by` to ("gameId", "playerId") and
+# raise PROFILE_MIN_FRAMES to a game's worth. Rerun the zone-share integration
+# test afterwards — its numbers will move.

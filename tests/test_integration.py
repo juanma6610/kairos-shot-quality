@@ -270,7 +270,7 @@ def test_summary_minutes_and_load(real_cache):
     from acbkit.load import Season
     from acbkit.models.kinematics import Kinematics
 
-    s = Kinematics(Season(real_cache).tracked.tracking).summary().collect()
+    s = Kinematics(Season(real_cache).tracked.tracking).workload_summary().collect()
     assert s["courtMinutes"].sum() == pytest.approx(5531.4, abs=0.5)
     assert s["playingMinutes"].sum() == pytest.approx(3940.7, abs=0.5)
     assert s["observedPlayingMinutes"].sum() == pytest.approx(3320.2, abs=0.5)
@@ -314,3 +314,96 @@ def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache)
          .agg(nearest=pl.col("playerId").first(), handler=pl.col("ballHandlerId").first())
          .collect())
     assert (f["nearest"] == f["handler"]).mean() == pytest.approx(0.923, abs=0.001)
+
+
+def test_guarding_covers_two_thirds_of_defence_and_never_an_attacker(real_cache):
+    """`guardingId`, stamped from `matchups`, names an attacker on 67.0% of in-play
+    defender-frames; no attacker carries one, and no defender guards a teammate."""
+    from acbkit.load import Season
+
+    t = (Season(real_cache).tracked.tracking
+         .filter("inPlay", pl.col("offTeamId").is_not_null())
+         .select("playerId", "teamId", "offTeamId", "guardingId").collect())
+    defence = t.filter(pl.col("teamId") != pl.col("offTeamId"))
+    assert defence["guardingId"].is_not_null().mean() == pytest.approx(0.670, abs=0.001)
+    assert t.filter(pl.col("teamId") == pl.col("offTeamId"))["guardingId"].null_count() == \
+        t.filter(pl.col("teamId") == pl.col("offTeamId")).height
+    teams = t.select("playerId", guardedTeam="teamId").unique()
+    assert defence.join(teams, left_on="guardingId", right_on="playerId") \
+                  .filter(pl.col("teamId") == pl.col("guardedTeam")).height == 0
+
+
+def test_matchup_assignments_agree_with_skillcorner_on_93_percent(real_cache):
+    """`Matchups.assignments` reads the defence from positions alone and agrees with
+    the shipped `guardingId` on 93.4% of half-court defender-frames over the ten
+    games, off its primary matchup on 3.0%. Pins the constants chosen by
+    `scripts/sweep_matchups.py`."""
+    from acbkit.load import Season
+    from acbkit.models.matchups import Matchups
+    from acbkit.window import orient
+
+    t = Season(real_cache).tracked
+    frames = orient(t.tracking.filter("inPlay"), t.signs)
+    out = Matchups(frames).assignments().collect()
+    k = ["gameId", "period", "frameIdx", "playerId"]
+    j = (out.join(frames.select(*k, "guardingId").collect(), on=k)
+            .filter(pl.col("guardingId").is_not_null()))
+    assert (j["assignedId"] == j["guardingId"]).mean() == pytest.approx(0.934, abs=0.001)
+    assert (out["assignedId"] != out["primaryId"]).mean() == pytest.approx(0.030, abs=0.001)
+
+
+def test_switches_and_double_teams_from_guarding(real_cache):
+    """From `guardingId` over in-play frames of the ten games, given every frame: 4,167 switches
+    (3.2 per guarded defender-minute; 3 more across back-to-back possessions by one team) and 2,334 double teams, 172 of them
+    triples; a double lasts a median 0.84 s and 38% are under 0.5 s."""
+    from acbkit.load import Season
+    from acbkit.models.matchups import Matchups
+    from acbkit.window import orient
+
+    t = Season(real_cache).tracked
+    m = Matchups(orient(t.tracking, t.signs))         # both keep in-play frames themselves
+    assert m.switches().collect().height == 4167
+    d = m.double_teams().collect()
+    assert d.height == 2334
+    assert (d["defenders"].list.len() > 2).sum() == 172
+
+
+def test_team_points_equal_the_final_score(real_cache):
+    """Points from `shots` + `free_throws` reproduce `games` for all 20 team-games;
+    possessions stay close to the box-score estimate (median 1.2 per team-game)."""
+    from acbkit.load import Season
+    from acbkit.teamstats import box_score
+
+    s = Season(real_cache)
+    box = box_score(s.tracked).join(s.games, on="gameId")
+    final = pl.when(pl.col("teamId") == pl.col("homeTeamId")).then("homeScore").otherwise("awayScore")
+    assert box.height == 2 * TRACKED_GAMES
+    assert (box["pts"] == box.select(final).to_series()).all()
+    estimate = pl.col("fga") + 0.44 * pl.col("fta") - pl.col("orb") + pl.col("tov")
+    assert box.select((pl.col("poss") - estimate).abs().median()).item() < 2
+
+
+def test_the_built_cache_passes_its_checks(real_cache):
+    from acbkit.validate import check_cache
+
+    report = check_cache(real_cache)
+    assert report.ok, str(report)
+    assert len(report.games) == TRACKED_GAMES
+
+
+def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
+    """Over all ten games, gravity averages zero in every cell the CSV holds, and
+    the CSV covers every attacker-frame but 257. Fails when the pressure constants,
+    the zones or `drawn` change: rerun `scripts/sweep_gravity.py`."""
+    from acbkit.load import Season
+    from acbkit.models.matchups import Matchups
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    g = pl.concat([Matchups(orient(s.game(i).tracking, s.game(i).signs)).gravity().collect()
+                   for i in s.game_ids])
+    assert g.height == 1_873_800 and g["gravity"].null_count() == 257
+    per_cell = g.drop_nulls("gravity").group_by("attackerZone", "ballZone", "onBall").agg(
+        pl.col("gravity").mean())
+    assert per_cell.height == 186
+    assert per_cell["gravity"].abs().max() < 1e-4                # the CSV's 4 decimals

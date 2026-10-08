@@ -1,4 +1,597 @@
-"""Matchups models. Who guards whom, and how well. 
-How do offensive players bend matchups and overall flow of coverage
+"""Who guards whom, and how well.
 
+`Matchups` takes oriented frames. Each defender row carries
+`guardingId`, the attacker SkillCorner assigns them from `matchups` table.
+On top of it, four kinds of question, each a tidy `LazyFrame`:
+
+Who guards whom, one row per defender per frame or per pairing
+    `assignments` (our own reading of the defence: Franks et al.'s HMM with a
+    primary-matchup prior, a check on `guardingId`) and `time_matrix` (seconds
+    each defender spent on each attacker).
+How the pairing changes, one row per event
+    `switches` (a defender's attacker changes)
+    `double_teams` (two defenders on one attacker).
+How tight it is, one row per defender per attacker per frame
+    `pressure` (NBA's Defensive Pressure Score: seven parts, 0 to 1, and the
+    pairing that maximises the defence's total).
+How attackers bend the defence, one row per player per frame
+    `displacement` (how far each defender stands from where the model expects them),
+    `help_defense` (a defender off their man toward the ball, the rim or another
+    attacker) and `gravity` (how much more pressure an attacker draws than
+    expected where they and the ball are, after NBA's Gravity).
 """
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from importlib.resources import files
+from itertools import permutations
+
+import numpy as np
+import polars as pl
+from scipy.optimize import linear_sum_assignment
+
+from acbkit.court import COURT_ZONES, FIBA, distance, distance_to_hoop, in_paint
+from acbkit.models.kinematics import COD_MIN_SPEED, oriented_velocity
+from acbkit.models.model import Model, ModelError, ball, ball_handler
+from acbkit.models.space import LANE_OPEN_DISTANCE, _to_segment, court_zone
+from acbkit.window import FPS
+
+__all__ = ["BEHIND_PENALTY", "GUARD_SIGMA", "GUARD_WEIGHTS", "HELP_TOWARD", "OFF_PRIMARY_COST",
+           "PRESSURE_HALF", "PRESSURE_SMOOTHING", "PRESSURE_WEIGHTS", "STAY_RATE",
+           "SWITCH_WINDOW", "Matchups", "expected_pressure"]
+
+# Chosen by `scripts/sweep_matchups.py`.
+#: Where a defender guarding attacker k stands: GUARD_WEIGHTS . (O_k, B, H), the
+#: attacker, the ball and the hoop. Franks et al. (2015), fitted on the NBA.
+GUARD_WEIGHTS = (0.62, 0.11, 0.27)
+#: Spread of defenders about that spot, in feet, widened by sqrt(5)
+#: because 25 frames a second are not 25 independent looks, one every 5 frames.
+#: The 5 is calibrated with the two below to match
+#: `guardingId`'s switches (2.3/min) and doubles (16%), never on agreement.
+GUARD_SIGMA = 3.6 * 5 ** 0.5
+#: Chance a defender is on the same attacker next frame: `guardingId`'s own
+#: rate over consecutive half-court frames, one change per ~25 s of play.
+STAY_RATE = 0.9984
+#: Cost of being off one's primary matchup, in nats per second: help that
+#: lasts shorter than the window does not pay it, so it is not a new matchup.
+OFF_PRIMARY_COST = 16.0
+#: Seconds either side over which a defender's primary matchup is counted: the
+#: shortest pairing that counts as a switch rather than help.
+SWITCH_WINDOW = 2.0
+
+# Defensive pressure, after NBA's Defensive Pressure Score.
+# Chosen by `scripts/sweep_pressure.py`.
+#: Each distance-like part scores 2^(-value / half): 1 at zero, 0.5 at its median
+#: over SkillCorner's matchups.
+#: `distance` and `basketLine` in feet, `speedDiff` in ft/s, the rest ratios.
+PRESSURE_HALF = {"distance": 7.245, "relative": 0.338, "lane": 0.171,
+                 "basketLine": 2.395, "speedDiff": 1.767}
+#: How much each part counts. Equal: NBA's weights are not published.
+PRESSURE_WEIGHTS = {"absoluteDistance": 1.0, "relativeDistance": 1.0, "passingLane": 1.0,
+                    "basketLine": 1.0, "playersBetween": 1.0, "speedDifference": 1.0,
+                    "movementDirection": 1.0}
+#: Factor on `basketLine` for a defender further from the hoop than their man.
+BEHIND_PENALTY = 0.5
+#: Frames the combined score is averaged over, centred: 0.2 s.
+PRESSURE_SMOOTHING = 5
+
+#: What a helping defender has gone to, in `help_defense`.
+HELP_TOWARD = ("ball", "rim", "man")
+
+
+@dataclass(frozen=True)
+class Matchups(Model):
+    """Who guards whom, how tightly, and how attackers bend the defence, frame by frame.
+
+    Needs oriented frames carrying `guardingId`, as tracking from the cache does:
+
+    >>> Matchups(game.clock_window(4, "2:00", "0:00"))
+    """
+
+    requires = ("gameId", "period", "frameIdx", "playerId", "teamId", "offTeamId",
+                "x", "y", "sign", "guardingId")
+    #: Override in a subclass to experiment, as `scripts/sweep_matchups.py` does.
+    guard_weights = GUARD_WEIGHTS
+    guard_sigma = GUARD_SIGMA
+    stay_rate = STAY_RATE
+    off_primary_cost = OFF_PRIMARY_COST
+    switch_window = SWITCH_WINDOW
+    pressure_half = PRESSURE_HALF
+    pressure_weights = PRESSURE_WEIGHTS
+    behind_penalty = BEHIND_PENALTY
+    pressure_smoothing = PRESSURE_SMOOTHING
+
+    # --------------------------------------------------------- who guards whom
+
+    def assignments(self) -> pl.LazyFrame:
+        """Who each defender is guarding, inferred from positions alone.
+
+        One row per defender per decoded frame: `assignedId`, the attacker they guard,
+        and `primaryId`, their man over the surrounding `switch_window`; the two
+        differ while a defender helps or doubles. Agrees with `guardingId` on
+        93.1% of held-out defender-frames, with 2.3 switches a minute and a
+        double on 14% of frames (SkillCorner: 2.6 and 16%).
+
+        Franks et al.'s (2015) HMM: each defender is a chain over the five
+        attackers, standing near mu_k = `guard_weights` . (O_k, B, H) and staying
+        with probability `stay_rate`, decoded by Viterbi. It is decoded twice,
+        the second time charging `off_primary_cost` per second off the primary
+        matchup found by the first, so brief help is not read as a switch. B is
+        the ball handler, else the extrapolated ball.
+
+        Decodes only in-play frames with all ten players in the attacking half,
+        five a side.
+        Constants were calibrated on the same frames (`scripts/sweep_matchups.py`).
+        Every stoppage restarts the chains. Other frames get no row, not a null
+        one: join back to tracking with `how="left"`. Looks ahead, so after the
+        fact, not live. Collects the frames: about 1 s a game.
+        """
+        self._cols_required("inPlay", "ballHandlerId", "ballX", "ballY", method="assignments")
+        keys = self._frame_keys()
+        is_attack = pl.col("teamId") == pl.col("offTeamId")
+        bx, by = ball(keys)
+        live = (self.frames.filter("inPlay")
+                .select(*keys, "playerId", "teamId", "offTeamId", "x", "y", "ballX",
+                        bx=bx, by=by))
+        set_frames = (live.group_by(keys)
+                      .agg(set=(pl.col("x").max() < 0) & (pl.len() == 10) & (is_attack.sum() == 5)
+                               & pl.col("ballX").is_not_null().all())
+                      .filter("set"))
+        f = (live.join(set_frames, on=keys)
+             .with_columns(attack=is_attack)
+             .sort(*keys, "attack", "playerId")             # five defenders, then attackers
+             .collect())
+        defenders = f.filter(~pl.col("attack")).select(*keys, "playerId", "teamId", "offTeamId")
+        n = len(f) // 10
+        if n == 0:
+            return defenders.with_columns(assignedId=pl.lit(None, pl.Int32),
+                                          primaryId=pl.lit(None, pl.Int32)).lazy()
+        x, y, ids = (f[c].to_numpy().reshape(n, 10) for c in ("x", "y", "playerId"))
+        head = f[::10]
+        same_lineup = (ids[1:] == ids[:-1]).all(1)                         # same ten players
+        for c in keys:
+            if c != "frameIdx":
+                same_lineup &= head[c].to_numpy()[1:] == head[c].to_numpy()[:-1]
+        next_frame = np.diff(head["frameIdx"].to_numpy()) == 1
+
+        run = np.concatenate([[0], np.cumsum(~(same_lineup & next_frame))])
+        stint = np.concatenate([[0], np.cumsum(~same_lineup)])
+
+        xy = np.stack([x, y], axis=-1)
+        b = head.select("bx", "by").to_numpy()
+
+        k, primary = self._decode(xy, b, run, stint)
+        attackers = ids[:, 5:]
+        return defenders.with_columns(
+            assignedId=pl.Series(np.take_along_axis(attackers, k, 1).ravel(), dtype=pl.Int32),
+            primaryId=pl.Series(np.take_along_axis(attackers, primary, 1).ravel(), dtype=pl.Int32),
+        ).lazy()
+
+    def time_matrix(self) -> pl.LazyFrame:
+        """Seconds each defender spent on each attacker, per game, in play only.
+
+        One row per game per defender-attacker pair: `seconds`. Built on
+        `guardingId`, so it covers only the frames passed in.
+        """
+        play = pl.col("inPlay") if "inPlay" in self.columns else pl.lit(True)
+        return (self.frames
+                .filter(play, pl.col("guardingId").is_not_null())
+                .group_by("gameId", "teamId", defenderId="playerId", attackerId="guardingId")
+                .agg(seconds=pl.len() / FPS)
+                .sort("gameId", "defenderId", "seconds", "attackerId",
+                      descending=[False, False, True, False]))
+
+    # ------------------------------------------------- how the pairing changes
+
+    def switches(self) -> pl.LazyFrame:
+        """The moments a defender's attacker changes within a possession.
+
+        One row per switch: `defPlayerId`, `fromPlayerId`, `toPlayerId` and the
+        `frameIdx` it happens on, from `guardingId`, with its `possessionId`. A
+        change across a possession boundary is a new possession, not a switch —
+        even when the same team keeps the ball; frames with no
+        `guardingId` are skipped, so a change is measured against the last known
+        attacker. A screen-and-switch is two rows, one per defender. In-play
+        frames only.
+        """
+        self._cols_required("inPlay", "possessionId", method="switches")
+        group = self._group_keys()
+        defender = [*group, "possessionId", "playerId"]
+        return (self._defence(pl.col("inPlay"))
+                .with_columns(fromPlayerId=pl.col("guardingId").shift()
+                                .over(defender, order_by="frameIdx"))
+                .filter(pl.col("fromPlayerId").is_not_null(),
+                        pl.col("guardingId") != pl.col("fromPlayerId"))
+                .select(*group, "possessionId", "frameIdx",
+                        defPlayerId="playerId", fromPlayerId="fromPlayerId",
+                        toPlayerId="guardingId")
+                .sort(*group, "frameIdx", "defPlayerId"))
+
+    def double_teams(self) -> pl.LazyFrame:
+        """Runs of frames on which two or more defenders guard the same attacker.
+
+        One row per double team: `attackerId`, `defenders` (sorted ids, a list
+        so a triple fits), `startFrame` and `endFrame`, from `guardingId`. A gap
+        in frames, or a defender joining or leaving, starts a new one. No
+        minimum length: filter on `endFrame - startFrame` if you want one.
+        In-play frames only, as `switches`: a stoppage ends a double team.
+        """
+        self._cols_required("inPlay", method="double_teams")
+        group = self._group_keys()
+        pair = [*group, "guardingId"]
+        # Most attackers have one defender: drop them before building lists.
+        doubled = (self._defence(pl.col("inPlay"))
+                   .filter(pl.len().over(*group, "frameIdx", "guardingId") >= 2)
+                   .group_by(*group, "frameIdx", "guardingId")
+                   .agg(defenders=pl.col("playerId").sort()))
+        new = ((pl.col("frameIdx").diff() != 1)
+               | (pl.col("defenders") != pl.col("defenders").shift())).fill_null(True)
+        return (doubled
+                .with_columns(run=new.cum_sum().over(pair, order_by="frameIdx"))
+                .group_by(*pair, "run")
+                .agg(defenders=pl.col("defenders").first(),
+                     startFrame=pl.col("frameIdx").min(),
+                     endFrame=pl.col("frameIdx").max())
+                .select(*group, attackerId="guardingId", defenders="defenders",
+                        startFrame="startFrame", endFrame="endFrame")
+                .sort(*group, "startFrame", "attackerId"))
+
+    # --------------------------------------------------------- how tight it is
+
+    def pressure(self) -> pl.LazyFrame:
+        """How much pressure each defender puts on each attacker, 0 to 1.
+
+        One row per defender per attacker per frame, 25 a frame: the seven parts
+        of NBA's Defensive Pressure Score, each 0 to 1, high is tight —
+
+        `absoluteDistance`, `relativeDistance`
+            Distance to the attacker, and that over the attacker's distance to
+            the hoop: far from the basket, sagging off is guarding.
+        `passingLane`
+            Distance to the lane from the ball handler to the attacker, over its
+            length. Null for the handler and while the ball is in the air; the
+            pressure averages the parts it has.
+        `basketLine`
+            Distance to the line from the attacker to the hoop, halved
+            (`behind_penalty`) when further from the hoop than the attacker.
+            NBA measures to the line between the two baskets; between man and
+            basket keeps it a pair score.
+        `playersBetween`
+            0 when another attacker stands on the line between the two — a
+            screen — else 1.
+        `speedDifference`
+            How far apart their speeds are.
+        `movementDirection`
+            How closely their directions of travel agree, weighed by the slower
+            one's speed: below `COD_MIN_SPEED` a heading is noise and counts less.
+
+        The distance-like parts are 2^(-value / `pressure_half`). `pressure` is
+        their `pressure_weights` mean, smoothed over `pressure_smoothing` frames;
+        `matched` marks the one-to-one pairing that maximises the defence's total
+        pressure on each frame — so each attacker has one matched defender, and
+        the pairs off it show help and doubles. The pairing agrees with
+        `guardingId` on 86.5% of in-play defender-frames, never tuned on it
+        (`scripts/sweep_pressure.py`); `assignments`, built for it, gets 93.1%.
+
+        In-play frames only: with the clock stopped nobody is guarding. Needs
+        velocity, so pad windows by a few frames; velocity and smoothing both
+        stop at any gap in frames, a stoppage included. Collects the frames.
+        """
+        self._cols_required("inPlay", "ballHandlerId", method="pressure")
+
+        def half(c: str) -> pl.Expr:
+            """1 at zero, 0.5 at the typical matchup's value."""
+            return 0.5 ** (pl.col(c) / self.pressure_half[c])
+
+        reach = (pl.col("slower") / COD_MIN_SPEED).clip(0.0, 1.0)
+        parts = {
+            "absoluteDistance": half("distance"),
+            "relativeDistance": half("relative"),
+            "passingLane": half("lane"),
+            "basketLine": half("basketLine")
+                          * pl.when("behind").then(self.behind_penalty).otherwise(1.0),
+            "playersBetween": pl.when("screened").then(0.0).otherwise(1.0),
+            "speedDifference": half("speedDiff"),
+            "movementDirection": 1 - reach * (1 - pl.col("headingCos").fill_nan(1.0).fill_null(1.0)) / 2,
+        }
+        w = self.pressure_weights
+        total = pl.sum_horizontal(pl.col(c) * w[c] for c in parts)
+        weight = pl.sum_horizontal(pl.col(c).is_not_null() * w[c] for c in parts)
+        keys = self._frame_keys()
+        pair = [*self._group_keys(), "defenderId", "attackerId"]
+        p = (self._pressure_pairs()
+             .select(*keys, "defenderId", "attackerId", "teamId", "offTeamId", **parts)
+             .with_columns(pressure=total / weight)
+             .sort(*pair, "frameIdx")
+             # A run of consecutive frames: smoothing never reaches across a gap.
+             .with_columns(stretch=(pl.col("frameIdx").diff() != 1).fill_null(True)
+                                     .cum_sum().over(pair))
+             .with_columns(pl.col("pressure")
+                             .rolling_mean(self.pressure_smoothing, center=True, min_samples=1)
+                             .over(*pair, "stretch"))
+             .drop("stretch")
+             .sort(*keys, "defenderId", "attackerId")
+             .collect())
+        if (p.group_by(keys).len()["len"] != 25).any():
+            raise ModelError("pressure needs five players a side on every frame.")
+        score = p["pressure"].to_numpy().reshape(-1, 5, 5)                 # frame x def x att
+        perms = np.array(list(permutations(range(5))))                     # 120 pairings
+        best = perms[score[:, np.arange(5), perms].sum(-1).argmax(1)]      # frame x def -> att
+        matched = (np.arange(5) == best[:, :, None]).ravel()
+        return p.with_columns(matched=pl.Series(matched)).lazy()
+
+    # ------------------------------------------ how attackers bend the defence
+
+    def displacement(self) -> pl.LazyFrame:
+        """How far each defender stands from where they would normally guard.
+
+        One row per defender per frame with a `guardingId`: `normalX`, `normalY`,
+        the spot `guard_weights` . (their man, the ball, the hoop) — Franks et
+        al.'s guarding position, the same one `assignments` decodes around;
+        `gap`, the distance to their man; and `extra`, the distance from that
+        spot, in feet. `extra` near 0 is ordinary guarding; large is a defender
+        who has left it — helping, doubling, or beaten.
+
+        The ball is the handler's position while someone holds it, else the
+        extrapolated ball, as in `assignments`. In-play frames only: with the
+        clock stopped nobody is guarding.
+        """
+        self._cols_required("inPlay", "ballHandlerId", "ballX", "ballY", method="displacement")
+        keys = self._frame_keys()
+        bx, by = ball(keys)
+        live = self.frames.filter("inPlay").with_columns(bx=bx, by=by)
+        men = live.select(*keys, guardingId="playerId", ox="x", oy="y")
+        normal_x, normal_y = self._normal_spot("ox", "oy")
+        return (live
+                .filter(pl.col("guardingId").is_not_null())
+                .join(men, on=[*keys, "guardingId"])
+                .with_columns(normalX=normal_x, normalY=normal_y)
+                .select(*keys, "playerId", "teamId", "offTeamId", "guardingId",
+                        "normalX", "normalY",
+                        gap=distance(pl.col("x"), pl.col("y"), pl.col("ox"), pl.col("oy")),
+                        extra=distance(pl.col("x"), pl.col("y"), pl.col("normalX"), pl.col("normalY")))
+                .sort(*keys, "playerId"))
+
+    def help_defense(self) -> pl.LazyFrame:
+        """A defender leaving their man to help on the ball, the rim or another attacker.
+
+        One row per defender per frame `assignments` decodes: its `assignedId`
+        and `primaryId`, `helping`, and `toward` —
+
+        `ball`
+            Off their primary man and on the ball handler: help on the ball, a
+            double team when the handler's own defender stays.
+        `rim`
+            In the paint while their normal spot for their primary man — the
+            `guard_weights` spot of `displacement` — is outside it. The spot leans
+            toward the hoop, so a defender of a baseline attacker normally stands in
+            the paint: that is guarding, not help. Needs no change of `assignedId`,
+            which often stays on the man while the defender sags. Not while
+            guarding the ball handler: sagging off the ball is a coverage, not help.
+        `man`
+            Off their primary man onto another attacker.
+
+        Null when not helping. Ball comes first, then rim. Help that lasts past
+        `switch_window` moves `primaryId` too, and is a switch instead; help under
+        about 0.6 s is not decoded at all.
+        """
+        keys = self._frame_keys()
+        bx, by = ball(keys)
+        live = self.frames.filter("inPlay")
+        where = live.select(*keys, "playerId", "x", "y", "ballHandlerId", bx=bx, by=by)
+        primary = where.select(*keys, primaryId="playerId", px="x", py="y")
+        normal_x, normal_y = self._normal_spot("px", "py")
+        off_man = pl.col("assignedId") != pl.col("primaryId")
+        on_ball = pl.col("assignedId") == pl.col("ballHandlerId")
+        rim = (in_paint(pl.col("x"), pl.col("y")) & ~in_paint(normal_x, normal_y)
+               & (pl.col("primaryId") != pl.col("ballHandlerId")).fill_null(True))
+        toward = (pl.when(off_man & on_ball.fill_null(False)).then(pl.lit("ball"))
+                    .when(rim).then(pl.lit("rim"))
+                    .when(off_man).then(pl.lit("man"))
+                    .cast(pl.Enum(HELP_TOWARD)))
+        return (self.assignments()
+                .join(where, on=[*keys, "playerId"])
+                .join(primary, on=[*keys, "primaryId"])
+                .with_columns(toward=toward)
+                .select(*keys, "playerId", "teamId", "offTeamId", "assignedId", "primaryId",
+                        helping=pl.col("toward").is_not_null(), toward="toward")
+                .sort(*keys, "playerId"))
+
+    def gravity(self) -> pl.LazyFrame:
+        """How much more defensive pressure an attacker draws than expected.
+
+        One row per attacker per frame `assignments` decodes: `drawn`, the
+        `pressure` of their matched defender, plus that of any defender helping on
+        the ball (`help_defense`) when they hold it; `expectedPressure`, the average
+        `drawn` over all ten tracked games for their court zone and the ball's, on
+        or off the ball; and `gravity`, the difference — positive, the defence pays
+        them more attention than anyone would get there. On and off the ball apart,
+        as NBA splits Gravity: a handler draws more than a teammate in the same spot.
+
+        In pressure units. Due to low data do not rate
+        players: use it per frame, per possession or per shot.
+
+        Measured against `expected_pressure`.
+        """
+        zones = ["attackerZone", "ballZone", "onBall"]
+        return (self._drawn_pressure().lazy()
+                .join(expected_pressure().lazy(), on=zones, how="left")
+                .with_columns(gravity=pl.col("drawn") - pl.col("expectedPressure")))
+
+    # -------------------------------------------------------- internal helpers
+
+    def _decode(self, xy: np.ndarray, ball: np.ndarray, run: np.ndarray,
+                stint: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Attacker index per defender per frame, and the primary one.
+
+        `xy` is frames x ten players (defenders first) x 2. Pass one decodes the
+        plain HMM; its primaries set the off-primary cost for pass two.
+        """
+        g_o, g_b, g_h = self.guard_weights
+        mu = g_o * xy[:, 5:] + g_b * ball[:, None] + g_h * np.array([FIBA.hoop_x, FIBA.hoop_y])           # frames x att x 2
+        log_e = -((xy[:, :5, None] - mu[:, None]) ** 2).sum(-1) / (2 * self.guard_sigma ** 2)
+        window = round(self.switch_window * FPS)
+        primary = _primaries(_viterbi(log_e, run, self.stay_rate), stint, window)
+        off = np.where(np.arange(5) == primary[:, :, None], 0.0, -self.off_primary_cost / FPS)
+        return _viterbi(log_e + off, run, self.stay_rate), primary
+
+    def _group_keys(self) -> list[str]:
+        """A frame's keys without `frameIdx`: what a run of frames lives inside."""
+        return [k for k in self._frame_keys() if k != "frameIdx"]
+
+    def _defence(self, keep: pl.Expr | None = None) -> pl.LazyFrame:
+        """Defender rows with a guarded attacker; `keep`, if given, filters frames first."""
+        return self.frames.filter(pl.lit(True) if keep is None else keep,
+                                  pl.col("teamId") != pl.col("offTeamId"),
+                                  pl.col("guardingId").is_not_null())
+
+    def _normal_spot(self, ox: str, oy: str) -> tuple[pl.Expr, pl.Expr]:
+        """Where a defender normally guards the attacker at `(ox, oy)`:
+        `guard_weights` . (attacker, ball, hoop), Franks et al.'s spot. Needs `bx`, `by`."""
+        g_o, g_b, g_h = self.guard_weights
+        return (g_o * pl.col(ox) + g_b * pl.col("bx") + g_h * FIBA.hoop_x,
+                g_o * pl.col(oy) + g_b * pl.col("by") + g_h * FIBA.hoop_y)
+
+    def _pressure_pairs(self) -> pl.LazyFrame:
+        """The raw measures behind `pressure`: one row per defender per attacker
+        per frame, 25 a frame, before any is turned into a score.
+
+        `distance` defender to attacker; `relative`, that over the attacker's
+        distance to the hoop; `lane`, the defender's distance to the passing lane
+        from the ball handler to the attacker over the lane's length, null for the
+        handler and while the ball is in the air; `basketLine`, the defender's
+        distance to the attacker-to-hoop line, and `behind` whether the defender is
+        further from the hoop than the attacker; `screened`, another attacker
+        within `LANE_OPEN_DISTANCE` of the line between the two; `speedDiff`, the
+        difference in speed, and `headingCos` and `slower`, the cosine between
+        their directions of travel and the slower one's speed.
+        """
+        keys = self._frame_keys()
+        frames = oriented_velocity(self.frames.filter("inPlay"), keys)
+        attack = pl.col("teamId") == pl.col("offTeamId")
+        attackers = (frames.with_columns(hx=ball_handler("x", keys), hy=ball_handler("y", keys))
+                     .filter(attack)
+                     .select(*keys, "hx", "hy", "ballHandlerId", attackerId="playerId",
+                             ax="x", ay="y", avx="vx", avy="vy"))
+        defenders = frames.filter(~attack).select(
+            *keys, "teamId", "offTeamId", defenderId="playerId",
+            dx="x", dy="y", dvx="vx", dvy="vy")
+        a_speed = (pl.col("avx") ** 2 + pl.col("avy") ** 2).sqrt()
+        d_speed = (pl.col("dvx") ** 2 + pl.col("dvy") ** 2).sqrt()
+        to_hoop = _to_segment("dx", "dy", pl.col("ax"), pl.col("ay"), FIBA.hoop_x, FIBA.hoop_y)
+        to_lane = _to_segment("dx", "dy", pl.col("hx"), pl.col("hy"), pl.col("ax"), pl.col("ay"))
+        hoop_distance = distance_to_hoop(pl.col("ax"), pl.col("ay"))
+        lane_length = distance(pl.col("hx"), pl.col("hy"), pl.col("ax"), pl.col("ay"))
+        pairs = (defenders.join(attackers, on=keys)
+                 .with_columns(
+                     distance=distance(pl.col("dx"), pl.col("dy"), pl.col("ax"), pl.col("ay")),
+                     lane=pl.when(pl.col("attackerId") != pl.col("ballHandlerId"))
+                             .then(to_lane[1] / lane_length),
+                     basketLine=to_hoop[1],
+                     behind=distance_to_hoop(pl.col("dx"), pl.col("dy")) > hoop_distance,
+                     speedDiff=(a_speed - d_speed).abs(),
+                     headingCos=(pl.col("avx") * pl.col("dvx") + pl.col("avy") * pl.col("dvy"))
+                                / (a_speed * d_speed),
+                     slower=pl.min_horizontal(a_speed, d_speed))
+                 .with_columns(relative=pl.col("distance") / hoop_distance.clip(1.0)))
+        # Another attacker standing on the line between the defender and their man.
+        others = attackers.select(*keys, otherId="attackerId", ox="ax", oy="ay")
+        t, d = _to_segment("ox", "oy", pl.col("dx"), pl.col("dy"), pl.col("ax"), pl.col("ay"), clip=False)
+        pair = [*keys, "defenderId", "attackerId"]
+        screened = (pairs.select(*pair, "dx", "dy", "ax", "ay")
+                    .join(others, on=keys)
+                    .filter(pl.col("otherId") != pl.col("attackerId"))
+                    .group_by(pair)
+                    .agg(screened=((t > 0) & (t < 1) & (d < LANE_OPEN_DISTANCE)).any()))
+        return (pairs.join(screened, on=pair)
+                .select(*pair, "teamId", "offTeamId", "distance", "relative", "lane",
+                        "basketLine", "behind", "screened", "speedDiff", "headingCos", "slower")
+                .sort(pair))
+
+    def _drawn_pressure(self) -> pl.DataFrame:
+        """The pressure each attacker draws on each frame, with their zone and the ball's."""
+        self._cols_required("inPlay", "ballHandlerId", "ballX", "ballY", method="gravity")
+        keys = self._frame_keys()
+        live = self.frames.filter("inPlay")
+        bx, by = ball(keys)
+        where = live.select(*keys, "ballHandlerId", attackerId="playerId", ax="x", ay="y",
+                            bx=bx, by=by)
+        # Set-defence frames only, where `assignments` says who is helping.
+        helping = self.help_defense().select(*keys, defenderId="playerId",
+                                             assignedId="assignedId", toward="toward")
+        counts = pl.col("matched") | ((pl.col("toward") == "ball")
+                                      & (pl.col("attackerId") == pl.col("assignedId")))
+        return (self.pressure()
+                .join(helping, on=[*keys, "defenderId"])
+                .group_by(*keys, "attackerId")
+                .agg(pl.col("offTeamId").first(), drawn=pl.col("pressure").filter(counts).sum())
+                .join(where, on=[*keys, "attackerId"])
+                .select(*keys, "attackerId", "offTeamId",
+                        onBall=(pl.col("attackerId") == pl.col("ballHandlerId")).fill_null(False),
+                        attackerZone=court_zone(pl.col("ax"), pl.col("ay")),
+                        ballZone=court_zone(pl.col("bx"), pl.col("by")),
+                        drawn="drawn")
+                .sort(*keys, "attackerId")
+                .collect())
+
+
+def expected_pressure() -> pl.DataFrame:
+    """The pressure an attacker draws on average, given where they and the ball are.
+
+    One row per attacker zone, ball zone and `onBall`: `expectedPressure`, the
+    mean `drawn` over all ten tracked games — the baseline `Matchups.gravity`
+    measures against. NBA's Expected Defensive Pressure Score, by zone instead
+    of a learned model. Ships with the package (`expected_pressure.csv`, built
+    by `scripts/sweep_gravity.py`): 186 cells over 1,873,800 attacker-frames;
+    zone pairs with under 5 s of play have none.
+    """
+    zone = pl.Enum(COURT_ZONES)
+    return (pl.read_csv(files("acbkit.models") / "expected_pressure.csv",
+                        schema_overrides={"attackerZone": zone, "ballZone": zone})
+            .select("attackerZone", "ballZone", "onBall", "expectedPressure"))
+
+
+def _viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
+    """Most likely attacker per defender per frame, each defender its own chain.
+    """
+    log_stay, log_switch = np.log(stay), np.log((1 - stay) / 4)
+    to = np.arange(5, dtype=np.int8)
+    starts = np.flatnonzero(np.diff(run, prepend=-1))
+    length = np.diff(np.append(starts, len(run)))
+    delta, back = log_e[starts], np.empty(log_e.shape, dtype=np.int8)
+    for t in range(1, length.max()):
+        r = np.flatnonzero(length > t)
+        i = starts[r] + t
+        d = delta[r]                                               # run x def x att
+        best = d.argmax(2)
+        switch = np.take_along_axis(d, best[:, :, None], 2) + log_switch
+        back[i] = np.where(d + log_stay >= switch, to, best[:, :, None])
+        delta[r] = np.maximum(d + log_stay, switch) + log_e[i]
+    k, out = delta.argmax(2), np.empty(log_e.shape[:2], dtype=np.int8)
+    for t in range(length.max() - 1, -1, -1):
+        r = np.flatnonzero(length > t)
+        i = starts[r] + t
+        out[i] = k[r]
+        k[r] = np.take_along_axis(back[i], k[r][:, :, None], 2)[:, :, 0]
+    return out
+
+
+def _primaries(k: np.ndarray, stint: np.ndarray, window: int) -> np.ndarray:
+    """Each defender's primary attacker per frame: most frames together within
+    `window` frames either side, inside the stint, matched one-to-one.
+
+    The counts change slowly, so the matching is solved only on frames whose
+    counts differ from the frame before and carried forward otherwise.
+    """
+    n = len(k)
+    cs = np.zeros((n + 1, 5, 5), dtype=np.int32)                          # prefix sums
+    np.cumsum(np.eye(5, dtype=np.int32)[k], axis=0, out=cs[1:])           # frames x def x att
+    i = np.arange(n)
+    first = np.flatnonzero(np.diff(stint, prepend=-1))
+    last = np.append(first[1:], n)
+    counts = cs[np.minimum(last[stint], i + window + 1)] - cs[np.maximum(first[stint], i - window)]
+    new = np.ones(n, dtype=bool)
+    new[1:] = (counts[1:] != counts[:-1]).any((1, 2))
+    solved = np.array([linear_sum_assignment(-c)[1] for c in counts[new]])
+    return solved[np.cumsum(new) - 1]

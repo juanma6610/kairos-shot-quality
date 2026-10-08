@@ -6,14 +6,13 @@ tidy `LazyFrame`:
 Team shape, one row per frame per team
     `centroid`, `spread`, `convex_hull`, `length_width`.
 Where each player is, one row per player per frame
-    `player_zones` (SkillCorner's shot-region names, via the module function
-    `court_zone`)
+    `player_zones`
     and `zone_occupancy` (time and visits per zone, in play only).
-Who is near whom, one row per player per frame
-    `nearest`: nearest opponent and teammate, with ids and distances.
+Who is near whom
+    `nearest`, one row per player per frame: nearest opponent and teammate.
+    `passing_lanes`, one row per lane per frame: how close the nearest defender
+    is to each line from the ball handler to a teammate, and whether it is open.
 
-Who owns which part of the court — Voronoi, dominant regions, court control —
-lives in `control`.
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ from acbkit.court import (
     FAR_DISTANCE,
     FIBA,
     Court,
+    distance,
     distance_to_hoop,
     in_paint,
     in_restricted_area,
@@ -36,10 +36,15 @@ from acbkit.court import (
     is_middle,
     is_three,
 )
-from acbkit.models.model import Model, ModelError
+from acbkit.models.model import Model, ball_handler
 from acbkit.window import FPS
 
-__all__ = ["Space", "court_zone"]
+__all__ = ["LANE_OPEN_DISTANCE", "Space", "court_zone", "lane_pairs"]
+
+#: A passing lane is open when no defender stands within this many feet of it:
+#: about an arm's reach. A convention, not fitted — a starting point until lanes
+#: are scored by who can reach them before the ball.
+LANE_OPEN_DISTANCE = 3.0
 
 _HULL = pl.Struct({"hullArea": pl.Float64,
                    "hullX": pl.List(pl.Float64), "hullY": pl.List(pl.Float64)})
@@ -88,9 +93,6 @@ class Space(Model):
                 .unnest("hull")
                 .drop("x", "y"))
 
-    def passing_lane(self) -> pl.LazyFrame:
-        """" """
-
     # -------------------------------------------------- where each player is
 
     def player_zones(self) -> pl.LazyFrame:
@@ -121,10 +123,7 @@ class Space(Model):
         ModelError
             If the frames carry no `inPlay`, which the cache stamps on tracking.
         """
-        if "inPlay" not in self.columns:
-            raise ModelError(
-                "zone_occupancy needs `inPlay` to keep playing time only; "
-                "tracking from `game.tracking` or `season.tracked.tracking` carries it.")
+        self._cols_required("inPlay", method="zone_occupancy")
         player = self._player_keys()
         entered = ((pl.col("courtZone") != pl.col("courtZone").shift())
                    | (pl.col("frameIdx").diff() != 1)).fill_null(True).over(player)
@@ -176,6 +175,45 @@ class Space(Model):
                      offTeamId=pl.col("offTeamId").first())
                 .sort(*keys, "teamId", "playerId"))
 
+    def passing_lanes(self) -> pl.LazyFrame:
+        """Each passing lane from the ball handler, and the defender nearest it.
+
+        One row per lane per frame with a ball handler: the four lines from
+        `ballHandlerId` to each teammate. `laneLength` is passer to receiver;
+        `laneDefenderId` the defender nearest the segment between them, lower id
+        on a tie; `laneDistance` how far that defender is from it, in feet; and
+        `laneT` where along it they are — 0 at the passer, 1 at the receiver, so
+        near 1 is a receiver being denied and mid-way a defender in the lane.
+        `laneOpen` is true when `laneDistance` exceeds `LANE_OPEN_DISTANCE`.
+
+        The on-ball defender (`ballDefenderId`) is left out. Their distance to the handler is
+        pressure on the passer, not a lane.
+
+        Raises
+        ------
+        ModelError
+            If the frames carry no `ballHandlerId` or `ballDefenderId`, which the
+            cache stamps on tracking from `touches`.
+        """
+        self._cols_required("ballHandlerId", "ballDefenderId", method="passing_lanes")
+        keys = self._frame_keys()
+        on_ball = (pl.col("defenderId") == pl.col("ballDefenderId")).fill_null(False)
+        px, py, rx, ry = pl.col("px"), pl.col("py"), pl.col("rx"), pl.col("ry")
+        t, d = _to_segment("dx", "dy", px, py, rx, ry)
+        lane = [*keys, "passerId", "receiverId"]
+        return (lane_pairs(self.frames, keys)
+                .filter(~on_ball)
+                .with_columns(t=t, d=d)
+                .sort(*lane, "d", "defenderId")
+                .group_by(lane, maintain_order=True)
+                .agg(offTeamId=pl.col("offTeamId").first(),
+                     laneLength=distance(px, py, rx, ry).first(),
+                     laneDefenderId=pl.col("defenderId").first(),
+                     laneDistance=pl.col("d").first(),
+                     laneT=pl.col("t").first())
+                .with_columns(laneOpen=pl.col("laneDistance") > LANE_OPEN_DISTANCE)
+                .sort(lane))
+
     # ------------------------------------------------------------- internal helpers
 
     def _per_team(self, **aggs: pl.Expr) -> pl.LazyFrame:
@@ -186,6 +224,42 @@ class Space(Model):
                 .agg(**aggs, offTeamId=pl.col("offTeamId").first())
                 .sort(team))
 
+
+
+def lane_pairs(frames: pl.LazyFrame, keys: list[str], carry: tuple[str, ...] = ()) -> pl.LazyFrame:
+    """Every defender against every passing lane: one row per lane per defender per frame.
+
+    A lane runs from `ballHandlerId` at `(px, py)` to a teammate, `receiverId`
+    at `(rx, ry)`; the defender, `defenderId`, stands at `(dx, dy)`. Frames with
+    the ball in the air have no handler and no rows. Teams come from the
+    handler's own `teamId`, so a frame at a possession boundary cannot swap who
+    is passing. `carry` names more of the defender's columns to bring along,
+    such as velocity.
+    """
+    held = (frames.filter(pl.col("ballHandlerId").is_not_null())
+                .with_columns(passerId="ballHandlerId", passTeam=ball_handler("teamId", keys),
+                              px=ball_handler("x", keys), py=ball_handler("y", keys)))
+
+    receivers = (held.filter((pl.col("teamId") == pl.col("passTeam"))&
+                             (pl.col("playerId") != pl.col("passerId")))
+                        .select(*keys, "offTeamId", "ballDefenderId", "passerId", "px", "py",
+                                receiverId="playerId", rx="x", ry="y"))
+    defenders = (held.filter(pl.col("teamId") != pl.col("passTeam"))
+                        .select(*keys, *carry, defenderId="playerId", dx="x", dy="y"))
+    return receivers.join(defenders, on=keys)
+
+
+def _to_segment(px, py, ax, ay, bx, by, *, clip: bool = True) -> tuple[pl.Expr, pl.Expr]:
+    """Where along the segment A to B point P falls, 0 at A and 1 at B, and how
+    far P is from it, in feet. Unclipped, the distance is to the infinite line.
+    P is given by column names; A and B as expressions or numbers."""
+    px, py = pl.col(px), pl.col(py)
+    lx, ly = bx - ax, by - ay
+    length2 = lx ** 2 + ly ** 2
+    t = pl.when(length2 > 0).then(((px - ax) * lx + (py - ay) * ly) / length2).otherwise(0.0)
+    if clip:
+        t = t.clip(0.0, 1.0)
+    return t, distance(px, py, ax + t * lx, ay + t * ly)
 
 
 def court_zone(x: pl.Expr, y: pl.Expr, court: Court = FIBA) -> pl.Expr:
@@ -214,8 +288,6 @@ def court_zone(x: pl.Expr, y: pl.Expr, court: Court = FIBA) -> pl.Expr:
 
 def _hull(team: dict) -> dict:
     """Area and ordered corners of one team's players on one frame.
-
-    In 2-D, SciPy's `ConvexHull.volume` is the area and `.area` the perimeter.
     """
     points = np.column_stack([team["x"], team["y"]])
     try:
@@ -225,4 +297,3 @@ def _hull(team: dict) -> dict:
     corners = points[hull.vertices]             # counter-clockwise in 2-D
     return {"hullArea": float(hull.volume),
             "hullX": corners[:, 0].tolist(), "hullY": corners[:, 1].tolist()}
-        

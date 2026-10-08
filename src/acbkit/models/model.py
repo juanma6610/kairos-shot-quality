@@ -18,7 +18,7 @@ from typing import ClassVar
 
 import polars as pl
 
-__all__ = ["Model", "ModelError"]
+__all__ = ["Model", "ModelError", "ball", "ball_handler"]
 
 
 class ModelError(ValueError):
@@ -38,11 +38,7 @@ class Model:
 
     Notes
     -----
-    The check is on the **schema**, not the data, which is what keeps it honest
-    and free. `orient` leaves a `sign` column behind, so its presence is a fact
-    about the frames rather than an inference from them; `collect_schema()`
-    reads parquet metadata and no rows, so a model over ten games costs the same
-    to validate as one over ten frames.
+    The check is on the **schema**, not the data.
 
     """
 
@@ -70,6 +66,15 @@ class Model:
         """The frames' column names, read from metadata without touching a row."""
         return self.frames.collect_schema().names()
 
+    def _cols_required(self, *columns: str, method: str) -> None:
+        """Raise unless the frames carry `columns`, which `method` reads beyond
+        `requires`. `method` names the caller in the error, and is keyword-only so
+        it cannot be mistaken for a column."""
+        if missing := [c for c in columns if c not in self.columns]:
+            raise ModelError(
+                f"{method} needs {missing}; tracking from `game.tracking` or "
+                f"`season.tracked.tracking` carries them.")
+
     def _frame_keys(self) -> list[str]:
         """What identifies a frame: `frameIdx` restarts every period of every game,
         and event windows repeat a frame once per event."""
@@ -78,3 +83,21 @@ class Model:
     def _player_keys(self) -> list[str]:
         """What identifies one player's run of frames."""
         return ["gameId", "period", "playerId"] + (["eventId"] if "eventId" in self.columns else [])
+
+
+
+def ball_handler(column: str, keys: list[str]) -> pl.Expr:
+    """The ball handler's `column` on each frame, null while the ball is in the air.
+
+    A window over `keys`, so apply it while all ten players are in the rows —
+    before filtering to one team.
+    """
+    return pl.col(column).filter(pl.col("playerId") == pl.col("ballHandlerId")).first().over(keys)
+
+
+def ball(keys: list[str]) -> tuple[pl.Expr, pl.Expr]:
+    """Where the ball is, `(x, y)`: the handler while someone holds it, else
+    SkillCorner's extrapolated ball — the ball is never detected, the handler is.
+    A window, as `ball_handler`."""
+    return (pl.coalesce(ball_handler("x", keys), "ballX"),
+            pl.coalesce(ball_handler("y", keys), "ballY"))

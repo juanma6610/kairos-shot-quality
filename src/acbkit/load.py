@@ -62,9 +62,6 @@ class Tracked:
     def _scope(self, frames: pl.LazyFrame) -> pl.LazyFrame:
         """Narrow any table to the games this handle covers: all of them here.
 
-        Reading every file and filtering costs what reading one does — polars
-        skips the other files on their `gameId` statistics (3.0 vs 5.1 ms for a
-        250-frame window) — so `Game` overrides only this, not the paths.
         """
         return frames
 
@@ -81,8 +78,9 @@ class Tracked:
 
     @cached_property
     def field_goal_attempts(self) -> pl.DataFrame:
-        """Shots under the FIBA box-score convention: `fouled` attempts removed."""
-        return self.shots.filter(~pl.col("fouled"))
+        """Shots under the FIBA box-score convention: `fouled` missed attempts removed.
+        """
+        return self.shots.filter(~pl.col("fouled") | pl.col("outcome"))
 
     def events(self, table: str) -> pl.DataFrame:
         """One event table across the games this handle covers, e.g. ``events("picks")``."""

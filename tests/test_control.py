@@ -5,6 +5,7 @@ import pytest
 
 from acbkit.court import FIBA
 from acbkit.models.control import Control
+from acbkit.models.kinematics import oriented_velocity
 from tests.test_space import COURT, HALF, MIRROR, SPREAD_OUT, frame, ten
 
 # ------------------------------------------------------------------ voronoi
@@ -68,8 +69,8 @@ def test_velocity_is_oriented_by_the_sign_not_differenced_from_oriented_position
     positions read negated, and the velocity must be -15 — not a court-length jump."""
     camera = moving(SPREAD_OUT, MIRROR, velocity={100: (15.0, 0.0)})
     oriented = camera.with_columns(x=-pl.col("x"), y=-pl.col("y"), sign=pl.lit(-1))
-    v = Control(oriented.lazy())._with_velocity().filter(pl.col("frameIdx") == 4,
-                                                        pl.col("playerId") == 100).collect()
+    v = (oriented_velocity(oriented.lazy(), ["gameId", "period", "frameIdx"])
+         .filter(pl.col("frameIdx") == 4, pl.col("playerId") == 100).collect())
     assert v["vx"].item() == pytest.approx(-15.0) and v["vy"].item() == pytest.approx(0.0)
 
 
@@ -82,13 +83,10 @@ def test_standing_players_get_their_voronoi_cells_back():
     assert (dr["regionArea"] - vo["voronoiArea"]).abs().max() < 25        # within the 1 ft grid
 
 
-def test_running_toward_a_rival_moves_the_boundary_by_half_the_coast():
-    """One attacker and one defender on the x axis, the attacker running at the
-    defender. The boundary between their coasting points moves by
-    v * REACTION_TIME / 2, so the attacker gains that strip across the court.
+def test_running_at_a_rival_gains_ground_and_running_away_loses_it():
+    """One attacker and one defender on the x axis, 40 ft apart. Standing, they
+    split the court at halfway; the attacker's momentum moves the boundary.
     Positions are identical on the frame checked; only the velocity differs."""
-    from acbkit.models.kinematics import REACTION_TIME
-
     def pair(vx: float) -> pl.DataFrame:
         rows = []
         for f in range(9):
@@ -101,9 +99,8 @@ def test_running_toward_a_rival_moves_the_boundary_by_half_the_coast():
         dr = Control(pair(vx).lazy()).dominant_region().filter(pl.col("frameIdx") == 4).collect()
         return dr.filter(pl.col("teamId") == 10)["regionArea"].item()
 
-    v = 20.0
-    gain = area(v) - area(0.0)
-    assert gain == pytest.approx(v * REACTION_TIME / 2 * FIBA.width, abs=FIBA.width)   # one grid column
+    assert area(0.0) == pytest.approx(HALF)
+    assert area(-15.0) < HALF - FIBA.width < HALF + FIBA.width < area(15.0)   # more than a grid column
 
 # ------------------------------------------------------------- court control
 
@@ -133,5 +130,70 @@ def test_a_sharp_scale_is_the_dominant_region_and_a_flat_one_is_a_coin_toss():
             .group_by("teamId").agg(pl.col("regionArea").sum()).sort("teamId")["regionArea"])
     sharp = Sharp(frames.lazy()).court_control().filter(f4).collect()["controlArea"]
     flat = Flat(frames.lazy()).court_control().filter(f4).collect()["controlArea"]
-    assert sharp.to_list() == pytest.approx(hard.to_list(), abs=1.0)
+    # Arrivals are bisected to 1.5e-4 s, so a cell on the boundary can split.
+    assert sharp.to_list() == pytest.approx(hard.to_list(), abs=3.0)
     assert flat.to_list() == pytest.approx([HALF, HALF], rel=1e-3)
+
+
+def test_the_surface_is_a_probability_per_point_and_sums_to_court_control():
+    from acbkit.court import grid
+
+    sp = Control(moving(SPREAD_OUT, [(x + 5, y + 3) for x, y in SPREAD_OUT], velocity={104: (20.0, 0.0)}).lazy())
+    f4 = pl.col("frameIdx") == 4
+    surface = sp.control_surface().filter(f4).collect()
+    _, cell_area, (nx, ny) = grid(1.0)
+    assert surface.height == nx * ny
+    assert surface["pAttack"].is_between(0, 1).all()
+    attack = sp.court_control().filter(f4, pl.col("teamId") == pl.col("offTeamId")).collect()
+    assert surface["pAttack"].sum() * cell_area == pytest.approx(attack["controlArea"].item())
+
+
+# ------------------------------------------------------------ lane interception
+
+from acbkit.models.control import PASS_SPEED
+from acbkit.models.kinematics import REACTION_TIME, time_to_reach
+from tests.test_space import FAR, PASSERS
+
+
+def lanes_in_motion(defence, velocity=None) -> dict[int, dict]:
+    """Handler 100 at the origin, nine frames; `defence` is where each defender
+    stands on the middle frame, `velocity` maps playerId to (vx, vy)."""
+    velocity = velocity or {}
+    rows = []
+    for f in range(9):
+        moved = [(x + velocity.get(200 + i, (0, 0))[0] * (f - 4) / 25,
+                  y + velocity.get(200 + i, (0, 0))[1] * (f - 4) / 25)
+                 for i, (x, y) in enumerate(defence)]
+        rows += [frame(PASSERS, team=10, frame_idx=f), frame(moved, team=20, frame_idx=f)]
+    frames = pl.concat(rows).with_columns(ballHandlerId=pl.lit(100, dtype=pl.Int64),
+                                          ballDefenderId=pl.lit(200, dtype=pl.Int64))
+    out = Control(frames.lazy()).lane_interception().filter(pl.col("frameIdx") == 4).collect()
+    return {r["receiverId"]: r for r in out.iter_rows(named=True)}
+
+
+def test_a_defender_in_the_lane_beats_the_ball_to_it():
+    got = lanes_in_motion([(10.0, 0.0)] + FAR[1:])[101]          # midway, standing
+    assert got["laneInterceptorId"] == 200
+    assert got["laneInterceptT"] == pytest.approx(0.5)
+    assert got["laneMargin"] == pytest.approx(10.0 / PASS_SPEED - REACTION_TIME)
+
+
+def test_the_on_ball_defender_cannot_catch_the_pass():
+    """A foot from the passer, yet the ball is past them before they react."""
+    got = lanes_in_motion([(1.0, 1.0)] + FAR[1:])
+    assert all(r["laneMargin"] < 0 for r in got.values())
+
+
+def test_running_at_the_lane_gains_on_the_ball_and_running_away_loses():
+    margin = {vy: lanes_in_motion([(10.0, 8.0)] + FAR[1:], {200: (0.0, vy)})[101]["laneMargin"]
+              for vy in (-15.0, 0.0, 15.0)}
+    assert margin[15.0] < margin[0.0] < margin[-15.0]
+
+
+def test_the_closed_form_finds_the_best_point_on_the_lane():
+    """Brute force over every inch of the lane agrees."""
+    import numpy as np
+    got = lanes_in_motion([(12.0, 6.0)] + FAR[1:], {200: (-5.0, -10.0)})[101]
+    s = np.linspace(0.0, 20.0, 2001)
+    brute = (s / PASS_SPEED - time_to_reach(12.0, 6.0, -5.0, -10.0, s, 0.0)).max()
+    assert got["laneMargin"] == pytest.approx(brute, abs=1e-4)

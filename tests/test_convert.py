@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from acbkit.convert import _stale, convert
+from acbkit.convert import BALL_STATES, _stale, convert
 from acbkit.paths import CACHE_VERSION, Cache, Source
 from tests.conftest import (
     AWAY_PLAYERS,
@@ -88,7 +88,8 @@ def test_events_are_pooled_across_games(mini_cache):
 def test_empty_event_tables_are_skipped(mini_cache):
     assert "timeouts" not in mini_cache.event_tables()  # every game had zero
     assert set(mini_cache.event_tables()) == {
-        "shots", "picks", "closeouts", "passes", "chance_players", "possessions", "touches"}
+        "shots", "picks", "closeouts", "passes", "chance_players", "possessions", "chances",
+        "touches", "matchups", "free_throws", "fouls", "rebounds", "turnovers"}
 
 
 def test_event_ids_are_globally_unique(mini_cache):
@@ -326,3 +327,60 @@ def test_stamp_event_spans_honours_its_boundary():
     got = lambda closed: _stamp_event_spans(frames, spans, closed=closed).sort("frameIdx").collect()["v"].to_list()
     assert got("left") == [None, 7, 7, None, None]
     assert got("both") == [None, 7, 7, 7, None]
+
+
+def test_possession_and_chance_ids_are_stamped_half_open(mini_cache):
+    """Possessions abut at frame 4; chances leave it between them."""
+    f = (pl.read_parquet(mini_cache.ball(GAME_IDS[0])).filter(pl.col("period") == 1)
+           .sort("frameIdx"))
+    g = GAME_IDS[0]
+    home, away = f"possession-{g}-1-0", f"possession-{g}-1-1"
+    assert f["possessionId"].to_list() == [None, home, home, home, away, away, away, None]
+    c0, c1 = f"chance-{g}-1-0", f"chance-{g}-1-1"
+    assert f["chanceId"].to_list() == [None, c0, c0, c0, None, c1, c1, None]
+
+
+def test_ball_state_from_touches_then_shots(mini_cache):
+    """Held through each touch; frame 4 is inside home's shot (3-4) but not a touch."""
+    f = (pl.read_parquet(mini_cache.ball(GAME_IDS[0])).filter(pl.col("period") == 2)
+           .sort("frameIdx"))
+    assert f.schema["ballState"] == pl.Enum(BALL_STATES)
+    assert f["ballState"].to_list() == ["loose", "held", "held", "held", "shot", "held", "held", "loose"]
+
+
+def test_held_beats_in_the_air_and_the_later_span_wins(tmp_path):
+    from acbkit.convert import _with_ball_state
+
+    cache = Cache(tmp_path)
+    cache.ensure()
+    span = lambda **row: {"gameId": 1, "period": 1, **row}
+    pl.DataFrame([span(startFrame=1, endFrame=4), span(startFrame=6, endFrame=None)]).write_parquet(
+        cache.events("passes"))
+    pl.DataFrame([span(startFrame=3, endFrame=5)]).write_parquet(cache.events("shots"))
+    frames = pl.LazyFrame({"period": pl.Series([1] * 8, dtype=pl.Int8),
+                           "frameIdx": pl.Series(range(8), dtype=pl.Int32),
+                           "ballHandlerId": [None, 7, None, None, None, None, None, None]})
+    got = _with_ball_state(frames, cache, 1).sort("frameIdx").collect()["ballState"].to_list()
+    #              0        1       2       3       4       5       6 (no end)  7
+    assert got == ["loose", "held", "pass", "shot", "shot", "shot", "loose",   "loose"]
+
+
+def _guarding(mini_cache, player):
+    rows = (pl.read_parquet(mini_cache.tracking(GAME_IDS[0]))
+              .filter(pl.col("period") == 1, pl.col("playerId") == player).sort("frameIdx"))
+    return rows["guardingId"].to_list()
+
+
+def test_a_defender_carries_the_attacker_they_guard(mini_cache):
+    #                                   0     1    2    3    4     5     6     7
+    assert _guarding(mini_cache, 201) == [None, 101, 101, 101, None, None, None, None]
+
+
+def test_at_a_switch_the_new_matchup_wins(mini_cache):
+    assert _guarding(mini_cache, 202) == [None, 102, 101, 101, None, None, None, None]
+
+
+def test_a_matchup_past_its_possession_is_blanked_and_attackers_have_none(mini_cache):
+    """201's span runs to frame 4, where its team attacks: blank, not 101."""
+    assert _guarding(mini_cache, 101) == [None, None, None, None, 201, 201, 201, None]
+    assert set(_guarding(mini_cache, 102)) == {None}

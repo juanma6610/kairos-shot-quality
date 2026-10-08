@@ -20,7 +20,7 @@ import polars as pl
 from matplotlib.axes import Axes
 from mplbasketball import Court as _MplCourt
 
-__all__ = ["centroid", "court", "hull", "shot_chart", "snapshot", "voronoi"]
+__all__ = ["centroid", "control", "court", "hull", "shot_chart", "snapshot", "voronoi"]
 
 #: Holds no state and reads nothing: court parameters only.
 _FIBA = _MplCourt(court_type="fiba", origin="center", units="ft")
@@ -178,4 +178,28 @@ def voronoi(cells: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
     style = {"alpha": 0.25, "zorder": 1, "edgecolor": "white", "linewidth": 0.8} | kwargs
     for row in cells.drop_nulls("cellX").iter_rows(named=True):
         ax.fill(row["cellX"], row["cellY"], facecolor=_team_color(row), **style)
+    return ax
+
+
+def control(surface: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
+    """Shade the court by who controls it: attack red, defence blue, contested white.
+
+    Parameters
+    ----------
+    surface
+        Rows of `Control.control_surface()` for one frame. Draw it under
+        `snapshot` so the players sit on their space; redraw frame by frame
+        with `FuncAnimation` to watch control shift.
+    **kwargs
+        Passed to `Axes.imshow`, e.g. `alpha`.
+    """
+    if ax is None:
+        ax = court()
+    grid = surface.sort("gridY", "gridX")
+    xs, ys = grid["gridX"].unique(), grid["gridY"].unique()
+    dx, dy = (xs.max() - xs.min()) / (len(xs) - 1) / 2, (ys.max() - ys.min()) / (len(ys) - 1) / 2
+    style = {"cmap": "RdBu_r", "vmin": 0.0, "vmax": 1.0, "alpha": 0.5, "zorder": 0,
+             "origin": "lower", "interpolation": "bilinear",
+             "extent": (xs.min() - dx, xs.max() + dx, ys.min() - dy, ys.max() + dy)} | kwargs
+    ax.imshow(grid["pAttack"].to_numpy().reshape(len(ys), len(xs)), **style)
     return ax

@@ -380,3 +380,12 @@ def test_a_game_is_a_tracked_handle_narrowed_to_one_game(game, mini_cache):
 def test_a_game_is_built_by_keyword_only(mini_cache):
     with pytest.raises(TypeError):
         Game(GAME_IDS[0], mini_cache)
+
+
+def test_field_goal_attempts_drop_fouled_misses_only(game):
+    """The fixture's four shots per team: and-one, make, fouled miss, miss."""
+    fga = game.field_goal_attempts
+    assert game.shots.filter(pl.col("fouled") & ~pl.col("outcome")).height > 0
+    assert not (fga["fouled"] & ~fga["outcome"]).any()
+    assert (fga["fouled"] & fga["outcome"]).any()
+    assert fga.height == game.shots.filter(~pl.col("fouled") | pl.col("outcome")).height

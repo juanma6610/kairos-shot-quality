@@ -7,7 +7,8 @@ from pathlib import Path
 import polars as pl
 
 from acbkit.orientation import build_orientation
-from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, Source
+from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, CacheError, Source
+from acbkit.validate import check_cache
 
 ##Schema of the tracking data, x/y/z coordinates for every player and the ball, frame by frame.
 F = pl.Float64
@@ -19,25 +20,29 @@ SCHEMA = {"shotClock": F, "gameClock": F, "ball": BALL,
           "homePlayers": pl.List(PLAYER), "awayPlayers": pl.List(PLAYER)}
 
 FRAME_COLUMNS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped",
-          "inPlay", "offTeamId", "ballHandlerId", "ballDefenderId"]
+          "inPlay", "offTeamId", "possessionId", "chanceId", "ballHandlerId", "ballDefenderId",
+          "ballState"]
 
-def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
+#: What the ball is doing on a frame, stamped as `ballState`.
+BALL_STATES = ("held", "pass", "shot", "loose")
+
+def convert(source: Source, cache: Cache, *, games=None, force=False, verify=True) -> None:
     """Converts data into parquet schema, you can pass specific games to convert
-    or if not it converts all, force makes tracking get processed"""
+    or if not it converts all, force makes tracking get processed.
+
+    `verify` runs `check_cache` on the result and raises `CacheError` if it fails,
+    removing the version stamp so nothing reads the cache until it is rebuilt."""
     cache.ensure()
-    # A cache built by another version is rebuilt whole: the mtime check below
-    # would otherwise keep its files and the stamp at the end would bless them.
+    # A cache built by another version is rebuilt fully.
     try:
         force = force or int(cache.version_file().read_text()) != CACHE_VERSION
     except (OSError, ValueError):                         # no cache yet, or a bad stamp
         force = True
     all_ids =source.game_ids()
-    # Events first: `_convert_tracking` reads `possessions` back out of the cache to
-    # stamp each frame with the attacking team.
+    # Events first: `_convert_tracking` reads events tables from cache to stamp frames with
+    # `offTeamId`, `possessionId`, `chanceId`, `ballHandlerId`, `ballDefenderId`, `ballState`, `guardingId`.
     _convert_events(source, cache, all_ids)               # pooled, per table
     for game_id in games or all_ids:
-        # Tracking depends on the events too: `offTeamId` comes from `possessions`,
-        # `ballHandlerId` from `touches`.
         out = cache.tracking(game_id)
         if (force or _stale(out, source.tracking(game_id))
                   or _stale(out, source.events(game_id))):
@@ -46,6 +51,9 @@ def convert(source: Source, cache: Cache, *, games=None, force=False) -> None:
     _convert_aggregates(source, cache, force=force)
     build_orientation(cache)
     cache.version_file().write_text(str(CACHE_VERSION))
+    if verify and not (report := check_cache(cache, games=games)).ok:
+        cache.version_file().unlink()
+        raise CacheError(f"{report} — run `python -m acbkit.convert --force`")
 
 
 def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
@@ -62,7 +70,9 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
                              frameIdx=pl.col("frameIdx").cast(pl.Int32))
     live = _with_in_play(live)
     live = _with_attacking_team(live, cache, game_id)
+    live = _with_chance(live, cache, game_id)
     live = _with_ball_handler(live, cache, game_id)
+    live = _with_ball_state(live, cache, game_id)
     # Parsed and stamped once, then shared: two sinks over the lazy plan would
     # each re-read the JSON and redo every join.
     live = live.sort("period", "frameIdx").collect().lazy()
@@ -76,12 +86,12 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     players = (
         live.unpivot(index=FRAME_COLUMNS, on=["homePlayers", "awayPlayers"],
                      variable_name="side", value_name="p")
-            .with_columns(side=pl.col("side").str.replace("Players", ""))
+            .with_columns(side=pl.col("side").replace_strict({"homePlayers": "home", "awayPlayers": "away"}, return_dtype=pl.Categorical))
             .explode("p")
             .unnest("p")
             .select(
                 **frame,
-                side=pl.col("side").cast(pl.Categorical),
+                side=pl.col("side"),
                 teamId=pl.when(pl.col("side") == "home")
                          .then(pl.lit(home_id)).otherwise(pl.lit(away_id))
                          .cast(pl.Int32),
@@ -93,15 +103,16 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
                 isDetected=pl.col("isDetected").cast(pl.Boolean),
                 predError=pl.col("predError").cast(pl.Float32),
             )
-            .sort("period", "frameIdx", "side", "playerId")
     )
+    players = _with_guarding(players, cache, game_id).sort("period", "frameIdx", "side", "playerId")
  
     b = pl.col("ball").struct.field
+    xyz = b("xyz")
     ball = live.select(
         **frame,
-        x=b("xyz").list.get(0).cast(pl.Float32),
-        y=b("xyz").list.get(1).cast(pl.Float32),
-        z=b("xyz").list.get(2).cast(pl.Float32),
+        x=xyz.list.get(0).cast(pl.Float32),
+        y=xyz.list.get(1).cast(pl.Float32),
+        z=xyz.list.get(2).cast(pl.Float32),
         speed=b("speed").cast(pl.Float32),
         isDetected=b("isDetected").cast(pl.Boolean),
         predError=b("predError").cast(pl.Float32),
@@ -113,19 +124,18 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
 def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
     """Add `inPlay`: the game clock ticked into this frame, so the ball is live.
 
-    One frame, one answer, for all ten players and the ball. The clock stops at
-    every whistle. Callers keep play with `filter("inPlay")`.
     The first frame after a gap has no tick to read, so it is not in play.
     """
     return (frames.sort("period", "frameIdx")
-                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0)
-                                        & (pl.col("frameIdx").diff() == 1))
-                                       .over("period").fill_null(False)))
+                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0) & (pl.col("frameIdx").diff() == 1))
+                  .over("period").fill_null(False)))
 
-def _stamp_event_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str) -> pl.LazyFrame:
+def _stamp_event_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str,
+                       by: tuple[str, ...] = ("period",)) -> pl.LazyFrame:
     """Label each frame with the event span it falls in, null where it falls in none.
 
-    `spans` carries `period`, `startFrame`, `endFrame` and the columns to stamp.
+    `spans` carries `by` (the period, plus `playerId` for a span that belongs to
+    one player), `startFrame`, `endFrame` and the columns to stamp.
     An as-of join backwards on `startFrame` finds the latest span to start at or
     before the frame; `closed` says whether its `endFrame` belongs to it — "left"
     when spans abut and `endFrame` is the next one's start, "both" when it is the
@@ -134,16 +144,17 @@ def _stamp_event_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str
     end = pl.col("endFrame")
     inside = pl.col("frameIdx") < end if closed == "left" else pl.col("frameIdx") <= end
     values = [c for c in spans.collect_schema().names()
-              if c not in ("period", "startFrame", "endFrame")]
+              if c not in (*by, "startFrame", "endFrame")]
     return (frames.sort("frameIdx")
                   .join_asof(spans.sort("startFrame"), left_on="frameIdx",
-                             right_on="startFrame", by="period", strategy="backward")
+                             right_on="startFrame", by=list(by), strategy="backward")
                   .with_columns(pl.when(inside).then(pl.col(c)).alias(c) for c in values)
                   .drop("startFrame", "endFrame"))
 
 
 def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
-    """Add `offTeamId`: which team was attacking on each frame, null where none was.
+    """Add `offTeamId` and `possessionId`: which team was attacking on each frame,
+    and in which possession, null where none was.
 
     Orientation is a property of a possession, not of a frame, so the sign can only
     be applied once a frame knows its possession. Stamping it here means
@@ -160,21 +171,33 @@ def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl
                      .select(period=pl.col("period").cast(pl.Int8),
                              startFrame=pl.col("startFrame").cast(pl.Int32),
                              endFrame=pl.col("endFrame").cast(pl.Int32),
-                             offTeamId=pl.col("offTeamId").cast(pl.Int32)))
+                             offTeamId=pl.col("offTeamId").cast(pl.Int32),
+                             possessionId=pl.col("id")))
     return _stamp_event_spans(frames, possessions, closed="left")
+
+
+def _with_chance(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+    """Add `chanceId`: the chance each frame falls in, null between chances.
+
+    Half-open like possessions, but not contiguous. A frame's chance always
+    belongs to its possession.
+    """
+    chances = (pl.scan_parquet(cache.events("chances"))
+                 .filter(pl.col("gameId") == game_id)
+                 .select(period=pl.col("period").cast(pl.Int8),
+                         startFrame=pl.col("startFrame").cast(pl.Int32),
+                         endFrame=pl.col("endFrame").cast(pl.Int32),
+                         chanceId=pl.col("id")))
+    return _stamp_event_spans(frames, chances, closed="left")
 
 
 def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
     """Add `ballHandlerId` and `ballDefenderId`: who held the ball, and who guarded
     them, on each frame — null while the ball is in the air.
 
-    From SkillCorner's `touches`, not from the player nearest the ball: the ball
-    is never detected, the nearest player is the named holder on only 92.3% of
-    held frames, and no distance separates held from in flight (p90 3.2 ft held,
-    median 3.3 ft in the air). Touches never overlap and a touch's `endFrame` is
-    its last held frame — ten start and end on the same frame — so the span is
-    closed. They cover 80.1% of in-play frames; the rest are passes, shots and
-    rebounds, where nobody holds the ball.
+    From SkillCorner's `touches`, not from the player nearest the ball.
+    Touches never overlap and a touch's `endFrame` is
+    its last held frame.
     """
     touches = (pl.scan_parquet(cache.events("touches"))
                  .filter(pl.col("gameId") == game_id)
@@ -184,6 +207,61 @@ def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.L
                          ballHandlerId=pl.col("playerId").cast(pl.Int32),
                          ballDefenderId=pl.col("defenderId").cast(pl.Int32)))
     return _stamp_event_spans(frames, touches, closed="both")
+
+
+def _with_ball_state(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+    """Add `ballState`, one of `BALL_STATES`: `held` while someone holds it
+    (`ballHandlerId`), else `pass` or `shot` while one is in the air, else `loose`
+    — loose balls, and a dead ball while the clock is stopped.
+
+    Passes and shots span release to arrival; neither overlaps its
+    own kind but 4 shots do (tip-ins), and the later start wins. A held frame
+    inside a pass or shot span (1.8% of in-play frames, at release and catch) is
+    held. Of in-play frames: held 80.1%, pass 6.6%, shot 5.0%, loose 8.4%.
+    Needs `ballHandlerId`, so runs after `_with_ball_handler`.
+    """
+    def spans(table: str, state: str) -> pl.LazyFrame:
+        return (pl.scan_parquet(cache.events(table))
+                  .filter(pl.col("gameId") == game_id, pl.col("endFrame").is_not_null())
+                  .select(period=pl.col("period").cast(pl.Int8),
+                          startFrame=pl.col("startFrame").cast(pl.Int32),
+                          endFrame=pl.col("endFrame").cast(pl.Int32),
+                          inAir=pl.lit(state)))
+    in_air = pl.concat([spans("passes", "pass"), spans("shots", "shot")])
+    return (_stamp_event_spans(frames, in_air, closed="both")
+            .with_columns(ballState=pl.when(pl.col("ballHandlerId").is_not_null()).then(pl.lit("held"))
+                                      .otherwise(pl.col("inAir").fill_null("loose"))
+                                      .cast(pl.Enum(BALL_STATES)))
+            .drop("inAir"))
+
+
+def _with_guarding(players: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+    """Add `guardingId`: the attacker a defender is assigned to, from `matchups`.
+
+    A fact about one player, not one frame, so it is stamped on the player rows.
+    Only defenders get one: a defender guards one attacker at a time, while an
+    attacker can have two defenders. Group by `guardingId` for the attacker's side.
+
+    Spans are closed. At a switch the next matchup often starts on the frame the
+    last one ends, and 525 of 14,416 overlap it — by a median one frame, at most
+    80, always onto a different attacker. The as-of join takes the latest span to
+    start, so the new assignment wins: a switch takes effect when its matchup
+    begins. 67.0% of in-play defender-frames have a matchup; the rest stay null.
+
+    A matchup can outlast its possession by a few frames: 4,011 rows (0.14% of
+    attacker-frames) would give an attacker a `guardingId`. The frame's own
+    `offTeamId` decides, so those are blanked.
+    """
+    matchups = (pl.scan_parquet(cache.events("matchups"))
+                  .filter(pl.col("gameId") == game_id)
+                  .select(period=pl.col("period").cast(pl.Int8),
+                          playerId=pl.col("defPlayerId").cast(pl.Int32),
+                          startFrame=pl.col("startFrame").cast(pl.Int32),
+                          endFrame=pl.col("endFrame").cast(pl.Int32),
+                          guardingId=pl.col("offPlayerId").cast(pl.Int32)))
+    return (_stamp_event_spans(players, matchups, closed="both", by=("period", "playerId"))
+            .with_columns(guardingId=pl.when(pl.col("teamId") == pl.col("offTeamId"))
+                                       .then(None).otherwise(pl.col("guardingId"))))
 
 
 def _convert_events(source: Source, cache: Cache, ids:list[int])-> None:
@@ -219,7 +297,7 @@ def _normalise_frames(df: pl.DataFrame) -> pl.DataFrame:
 
 def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
     """Creates metadata files for the game info the rosters in the tracked games and creates
-     files for all players in the 25/26 ACB season """
+     files for all players in the season """
     games = (pl.read_json(source.matches_index())
              .filter(pl.col("id").is_in(ids))
              .select(                  # matches.json ships snake_case
@@ -317,8 +395,11 @@ def _frame_columns(game_id: int) -> dict[str, pl.Expr]:
         "gameClockStopped": pl.col("gameClockStopped"),
         "inPlay": pl.col("inPlay"),
         "offTeamId": pl.col("offTeamId"),
+        "possessionId": pl.col("possessionId"),
+        "chanceId": pl.col("chanceId"),
         "ballHandlerId": pl.col("ballHandlerId"),
         "ballDefenderId": pl.col("ballDefenderId"),
+        "ballState": pl.col("ballState"),
     }
 
 

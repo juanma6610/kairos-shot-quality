@@ -4,7 +4,7 @@ import polars as pl
 import pytest
 
 from acbkit.load import Season
-from acbkit.models.model import Model, ModelError
+from acbkit.models.model import Model, ModelError, ball, ball_handler
 
 
 class Spread(Model):
@@ -57,3 +57,17 @@ def test_the_check_reads_no_rows(game):
     """Schema only. A model over pooled tracking must cost what one game costs."""
     frames = game.tracking.filter(pl.col("period") == 99)   # matches nothing
     assert Pace(frames).columns == Pace(game.tracking).columns
+
+
+def test_the_ball_is_the_handler_while_held_else_the_extrapolated_ball():
+    keys = ["gameId", "period", "frameIdx"]
+    f = pl.DataFrame({"gameId": [1] * 4, "period": [1] * 4, "frameIdx": [0, 0, 1, 1],
+                      "playerId": [7, 8, 7, 8], "teamId": [10, 20, 10, 20],
+                      "x": [-30.0, -20.0, -31.0, -21.0], "y": [5.0, 6.0, 5.0, 6.0],
+                      "ballHandlerId": [7, 7, None, None],
+                      "ballX": [-29.0, -29.0, -25.0, -25.0], "ballY": [4.0, 4.0, 0.0, 0.0]})
+    bx, by = ball(keys)
+    out = f.with_columns(bx=bx, by=by, team=ball_handler("teamId", keys))
+    assert out["bx"].to_list() == [-30.0, -30.0, -25.0, -25.0]       # handler, then the ball
+    assert out["by"].to_list() == [5.0, 5.0, 0.0, 0.0]
+    assert out["team"].to_list() == [10, 10, None, None]

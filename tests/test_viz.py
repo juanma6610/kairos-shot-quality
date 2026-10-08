@@ -6,7 +6,7 @@ import pytest
 from mplbasketball.court_params import _get_court_params_in_desired_units
 
 from acbkit.court import FIBA
-from acbkit.viz import centroid, court, hull, shot_chart, snapshot, voronoi
+from acbkit.viz import centroid, control, court, hull, shot_chart, snapshot, voronoi
 
 matplotlib.use("Agg")          # headless: never open a window in CI
 
@@ -111,3 +111,14 @@ def test_voronoi_fills_one_patch_per_cell_and_skips_missing_ones():
                           "cellY": [[0.0, 0.0, 4.0], [1.0, 1.0, 6.0], None]})
     voronoi(cells, ax=ax)
     assert len(ax.patches) - before == 2
+
+
+def test_control_draws_one_image_over_the_whole_court():
+    xs, ys = [-40.0, 0.0, 40.0], [-20.0, 20.0]
+    surface = pl.DataFrame({"gridX": xs * 2, "gridY": [y for y in ys for _ in xs],
+                            "pAttack": [0.0, 0.5, 1.0, 1.0, 0.5, 0.0]})
+    ax = control(surface)
+    (image,) = ax.get_images()
+    assert image.get_array().shape == (2, 3)
+    assert image.get_array()[0, 2] == 1.0                 # y = -20, x = 40: attack
+    assert image.get_extent() == [-60.0, 60.0, -40.0, 40.0]

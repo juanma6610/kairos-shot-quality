@@ -35,7 +35,7 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = 600) -> subprocess.
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
     try:
         return subprocess.run(["git", *args], cwd=cwd, env=env, timeout=timeout,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, check=False)
     except FileNotFoundError as exc:
         raise FetchError("git is not installed or not on PATH") from exc
     except subprocess.SubprocessError as exc:

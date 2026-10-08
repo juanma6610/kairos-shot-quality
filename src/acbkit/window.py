@@ -19,8 +19,7 @@ __all__ = ["FPS", "OVERTIME_SECONDS", "PERIOD_SECONDS", "WindowError",
 #: Tracking frame rate, measured against `gameClock` across all ten games.
 FPS = 25
 
-#: What the game clock starts at. FIBA plays 10-minute quarters and 5-minute
-#: overtimes; the cache's maxima are exactly 600.0 and, in the one overtime, 298.0.
+#: What the game clock starts at. FIBA plays 10-minute quarters and 5-minute overtimes.
 PERIOD_SECONDS = 600.0
 OVERTIME_SECONDS = 300.0
 
@@ -80,9 +79,7 @@ def window(tracking: pl.LazyFrame, event: dict, *, before: float = 0.0, after: f
         pl.col("period") == event["period"],
         pl.col("frameIdx").is_between(lo - round(before * FPS), hi + round(after * FPS)),
     )
-    # `frameIdx` restarts every period, so it only identifies a frame *within* a
-    # game. Handed pooled tracking, period and frameIdx alone match every game at
-    # once — one shot came back with frames from seven of them.
+    # `frameIdx` restarts every period, so it only identifies a frame *within* a game
     if event.get("gameId") is not None:
         frames = frames.filter(pl.col("gameId") == event["gameId"])
     return frames
@@ -135,20 +132,15 @@ def windows( tracking: pl.LazyFrame, events: pl.DataFrame, *, before: float = 0.
             frameIdx=pl.col("eventFrameIdx"),
         )
     else:
-        offsets = pl.LazyFrame({"frameOffset": range(lo, hi + 1)},
-                               schema={"frameOffset": pl.Int32})
-        expanded = (
-            event_keys.join(offsets, how="cross")
-            .with_columns(frameIdx=pl.col("eventFrameIdx") + pl.col("frameOffset"))
+        offsets = pl.LazyFrame({"frameOffset": range(lo, hi + 1)}, schema={"frameOffset": pl.Int32})
+        expanded = (event_keys.join(offsets, how="cross")
+                              .with_columns(frameIdx=pl.col("eventFrameIdx") + pl.col("frameOffset"))
         )
 
     joined = expanded.join(tracking, on=["gameId", "period", "frameIdx"], how="inner")
    
     if has_event_offense and "offTeamId_right" in joined.collect_schema().names():
-        joined = joined.with_columns(
-            offTeamId=pl.coalesce("offTeamId", "offTeamId_right")
-        ).drop("offTeamId_right")
-
+        joined = joined.with_columns( offTeamId=pl.coalesce("offTeamId", "offTeamId_right")).drop("offTeamId_right")
     return joined
 
 

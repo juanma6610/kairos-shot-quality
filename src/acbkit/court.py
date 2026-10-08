@@ -1,7 +1,7 @@
 """FIBA court geometry, in the coordinate system SkillCorner delivers.
 
 Feet, origin at centre court. The offensive hoop is at negative x once event
-coordinates are attack-normalised. 
+coordinates are attack normalised. 
 """
 
 from __future__ import annotations
@@ -11,12 +11,24 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "Court", "distance_to_hoop", "grid", "in_paint",
+__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "Court", "distance", "distance_to_hoop", "grid", "in_paint",
            "in_restricted_area", "is_corner", "is_inside", "is_middle", "is_three"]
 
 
 #: Feet per metre. The data is in feet.
 FT_PER_M = 1 / 0.3048
+# Court zones, as SkillCorner labels shots in `region`. 
+MIDDLE_ANGLE = 22.5
+#: A three beyond this is `far`: 10 m, in feet. Somewhere between the longest
+#: ordinary three (30.2 ft) and the shortest far one (33.5); only 3 shots are far.
+FAR_DISTANCE = 10 * FT_PER_M
+#: SkillCorner's shot `region` names, so tracking occupancy and shots share them.
+COURT_ZONES = ("ra", "key",
+               "left corner two", "left wing two", "middle two", "right wing two",
+               "right corner two",
+               "left corner three", "left wing three", "middle three", "right wing three",
+               "right corner three",
+               "far", "backcourt")
 
 
 @dataclass(frozen=True)
@@ -61,40 +73,25 @@ FIBA = Court(
     free_throw_x=5.8 * FT_PER_M,
 )
 
-# Court zones, as SkillCorner labels shots in `region`. 
-MIDDLE_ANGLE = 22.5
-#: A three beyond this is `far`: 10 m, in feet. Somewhere between the longest
-#: ordinary three (30.2 ft) and the shortest far one (33.5); only 3 shots are far.
-FAR_DISTANCE = 10 * FT_PER_M
-#: SkillCorner's shot `region` names, so tracking occupancy and shots share them.
-COURT_ZONES = ("ra", "key",
-               "left corner two", "left wing two", "middle two", "right wing two",
-               "right corner two",
-               "left corner three", "left wing three", "middle three", "right wing three",
-               "right corner three",
-               "far", "backcourt")
+def distance(x0: float, y0: float, x1: float, y1: float) -> float:
+    """Euclidean distance from `(x0, y0)` to `(x1, y1)`, in feet."""
+    return ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+
 
 def distance_to_hoop(x: float, y: float, court: Court = FIBA) -> float:
     """Euclidean distance from `(x, y)` to the hoop, in feet.
 
     Coordinates must be **attack-normalised**. The hoop is fixed at negative x, so
-    on raw camera-frame tracking half the possessions are at the other end and this
+    on raw camera frame tracking half the possessions are at the other end and this
     measures to the wrong basket.
 
     """
-    return ((x - court.hoop_x) ** 2 + (y - court.hoop_y) ** 2) ** 0.5
+    return distance(x, y, court.hoop_x, court.hoop_y)
 
 
 def is_inside(x: float, y: float, court: Court = FIBA, *, margin: float = 0.0) -> bool:
-    """Is this position within the court boundary?
+    """ Is this position within the court boundary?
 
-    Tracking includes bench and out-of-bounds detections, so filter before
-    computing any spatial feature.
-
-    >>> is_inside(0.0, 0.0)
-    True
-    >>> is_inside(59.9, 0.0)
-    False
     """
     return (abs(x) <= court.x_limit + margin) & (abs(y) <= court.y_limit + margin)
 

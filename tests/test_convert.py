@@ -319,12 +319,12 @@ def test_players_and_ball_carry_the_same_frame_facts(mini_cache):
     assert _frame_facts(mini_cache, "tracking").equals(_frame_facts(mini_cache, "ball"))
 
 
-def test_stamp_event_spans_honours_its_boundary():
-    from acbkit.convert import _stamp_event_spans
+def test_stamp_spans_honours_its_boundary():
+    from acbkit.window import stamp_spans
 
     frames = pl.LazyFrame({"period": [1] * 5, "frameIdx": [0, 1, 2, 3, 4]})
     spans = pl.LazyFrame({"period": [1], "startFrame": [1], "endFrame": [3], "v": [7]})
-    got = lambda closed: _stamp_event_spans(frames, spans, closed=closed).sort("frameIdx").collect()["v"].to_list()
+    got = lambda closed: stamp_spans(frames, spans, closed=closed).sort("frameIdx").collect()["v"].to_list()
     assert got("left") == [None, 7, 7, None, None]
     assert got("both") == [None, 7, 7, 7, None]
 

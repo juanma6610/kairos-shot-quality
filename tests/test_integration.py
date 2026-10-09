@@ -407,3 +407,126 @@ def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
         pl.col("gravity").mean())
     assert per_cell.height == 186
     assert per_cell["gravity"].abs().max() < 1e-4                # the CSV's 4 decimals
+
+
+def test_phases_against_the_shipped_transition(real_cache):
+    """A chance with any `transition` frame agrees with SkillCorner's flag on
+    86.0% of 1,991 chances; 8.3% of frames are transition."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    p = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).phases().collect()
+                   for g in s.game_ids])
+    assert p.height == 586_727
+    assert (p["phase"] == "transition").mean() == pytest.approx(0.083, abs=0.001)
+    shipped = s.tracked.events("chances").select(chanceId="id", shipped="transition")
+    r = (p.drop_nulls("chanceId").group_by("chanceId")
+          .agg(ours=(pl.col("phase") == "transition").any()).join(shipped, on="chanceId"))
+    assert r.height == 1991
+    assert (r["ours"] == r["shipped"]).mean() == pytest.approx(0.860, abs=0.001)
+
+
+def test_sets_over_the_ten_games(real_cache):
+    """1,839 half-court sets, a median 6.7 s; 19 chances hold two."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import FPS, orient
+
+    s = Season(real_cache)
+    sets = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).sets().collect()
+                      for g in s.game_ids])
+    assert sets.height == 1839 and sets["setId"].is_unique().all()
+    seconds = (sets["endFrame"] - sets["startFrame"] + 1) / FPS
+    assert seconds.median() == pytest.approx(6.7, abs=0.05)
+    assert (sets.group_by("chanceId").len()["len"] == 2).sum() == 19
+
+
+def test_alignments_say_where_the_pick_happens(real_cache):
+    """At the chosen constants: 35% of set time unstructured, and a pick inside
+    a horns segment is in the middle 88% of the time."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    a = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).alignments().collect()
+                   for g in s.game_ids])
+    frames = a["endFrame"] - a["startFrame"] + 1
+    assert frames.filter(a["alignment"].is_null()).sum() / frames.sum() == pytest.approx(0.35, abs=0.005)
+    picks = (s.tracked.events("picks")
+             .select(pl.col("gameId").cast(pl.Int32), pl.col("period").cast(pl.Int8),
+                     frameIdx=pl.col("startFrame").cast(pl.Int32), locationType="locationType")
+             .sort("frameIdx")
+             .join_asof(a.drop_nulls("alignment").sort("startFrame"), left_on="frameIdx",
+                        right_on="startFrame", by=["gameId", "period"])
+             .filter(pl.col("frameIdx") <= pl.col("endFrame")))
+    horns = picks.filter(pl.col("alignment") == "horns")
+    assert (horns["locationType"] == "middle").mean() == pytest.approx(0.88, abs=0.01)
+
+
+def test_screeners_hold_interior_spots_and_handlers_the_perimeter(real_cache):
+    """Over 873 picks inside a named segment, the screener's role is an elbow or
+    block 44% of the time, the ball handler's 9%, against 31% for all attackers."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    games = [orient(s.game(g).tracking, s.game(g).signs) for g in s.game_ids]
+    roles = pl.concat([Playbook(f).roles().collect() for f in games])
+    segments = roles.select("gameId", "period", "setId", "startFrame").unique()
+    ends = pl.concat([Playbook(f).alignments().collect() for f in games]).select("setId", "startFrame", "endFrame")
+    picks = (s.tracked.events("picks")
+             .select(pl.col("gameId").cast(pl.Int32), pl.col("period").cast(pl.Int8),
+                     frameIdx=pl.col("startFrame").cast(pl.Int32),
+                     screener=pl.col("screenerId").cast(pl.Int32), handler=pl.col("ballhandlerId").cast(pl.Int32))
+             .sort("frameIdx")
+             .join_asof(segments.join(ends, on=["setId", "startFrame"]).sort("startFrame"),
+                        left_on="frameIdx", right_on="startFrame", by=["gameId", "period"])
+             .filter(pl.col("frameIdx") <= pl.col("endFrame")))
+    interior = pl.col("spot").str.contains("elbow|block")
+    share = {who: picks.join(roles.select("setId", "startFrame", "playerId", "spot"),
+                             left_on=["setId", "startFrame", who], right_on=["setId", "startFrame", "playerId"])
+                       .select(interior.mean()).item()
+             for who in ("screener", "handler")}
+    assert share["screener"] == pytest.approx(0.44, abs=0.01)
+    assert share["handler"] == pytest.approx(0.09, abs=0.01)
+
+
+def test_signatures_cover_every_set_with_a_labelled_frame(real_cache):
+    """1,470 of 1,839 sets — a labelled frame and at least a second long — six
+    paths each, a median 40 samples (8 s at 5 Hz)."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    sig = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
+                     for g in s.game_ids])
+    per = sig.group_by("setId").agg(samples=pl.col("sample").n_unique(), slots=pl.col("slot").n_unique())
+    assert per.height == 1470 and (per["slots"] == 6).all()
+    assert per["samples"].median() == 40
+
+
+def test_a_sets_nearest_play_comes_from_its_own_team_three_times_chance(real_cache):
+    """Teams run their sets repeatedly: the nearest of 1,469 others is the same
+    team's 17% of the time, against 6% by chance."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook, set_distances
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    sig = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
+                     for g in s.game_ids])
+    d = set_distances(sig)
+    assert d.height == 1470 * 1469 // 2
+    both = pl.concat([d, d.select(setId="otherId", otherId="setId", distance="distance")])
+    team = sig.group_by("setId").agg(pl.col("offTeamId").first())
+    first = (both.sort("distance").group_by("setId", maintain_order=True).first()
+             .join(team, on="setId").join(team.rename({"setId": "otherId", "offTeamId": "other"}), on="otherId"))
+    counts = team.group_by("offTeamId").len()["len"]
+    chance = (counts * (counts - 1)).sum() / (len(team) * (len(team) - 1))
+    assert (first["offTeamId"] == first["other"]).mean() == pytest.approx(0.17, abs=0.01)
+    assert chance == pytest.approx(0.06, abs=0.01)

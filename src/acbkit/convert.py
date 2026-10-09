@@ -9,6 +9,7 @@ import polars as pl
 from acbkit.orientation import build_orientation
 from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, CacheError, Source
 from acbkit.validate import check_cache
+from acbkit.window import stamp_spans
 
 ##Schema of the tracking data, x/y/z coordinates for every player and the ball, frame by frame.
 F = pl.Float64
@@ -130,28 +131,6 @@ def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
                   .with_columns(inPlay=((pl.col("gameClock").diff() != 0) & (pl.col("frameIdx").diff() == 1))
                   .over("period").fill_null(False)))
 
-def _stamp_event_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str,
-                       by: tuple[str, ...] = ("period",)) -> pl.LazyFrame:
-    """Label each frame with the event span it falls in, null where it falls in none.
-
-    `spans` carries `by` (the period, plus `playerId` for a span that belongs to
-    one player), `startFrame`, `endFrame` and the columns to stamp.
-    An as-of join backwards on `startFrame` finds the latest span to start at or
-    before the frame; `closed` says whether its `endFrame` belongs to it — "left"
-    when spans abut and `endFrame` is the next one's start, "both" when it is the
-    last frame of the span.
-    """
-    end = pl.col("endFrame")
-    inside = pl.col("frameIdx") < end if closed == "left" else pl.col("frameIdx") <= end
-    values = [c for c in spans.collect_schema().names()
-              if c not in (*by, "startFrame", "endFrame")]
-    return (frames.sort("frameIdx")
-                  .join_asof(spans.sort("startFrame"), left_on="frameIdx",
-                             right_on="startFrame", by=list(by), strategy="backward")
-                  .with_columns(pl.when(inside).then(pl.col(c)).alias(c) for c in values)
-                  .drop("startFrame", "endFrame"))
-
-
 def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
     """Add `offTeamId` and `possessionId`: which team was attacking on each frame,
     and in which possession, null where none was.
@@ -173,7 +152,7 @@ def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl
                              endFrame=pl.col("endFrame").cast(pl.Int32),
                              offTeamId=pl.col("offTeamId").cast(pl.Int32),
                              possessionId=pl.col("id")))
-    return _stamp_event_spans(frames, possessions, closed="left")
+    return stamp_spans(frames, possessions, closed="left")
 
 
 def _with_chance(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
@@ -188,7 +167,7 @@ def _with_chance(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFra
                          startFrame=pl.col("startFrame").cast(pl.Int32),
                          endFrame=pl.col("endFrame").cast(pl.Int32),
                          chanceId=pl.col("id")))
-    return _stamp_event_spans(frames, chances, closed="left")
+    return stamp_spans(frames, chances, closed="left")
 
 
 def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
@@ -206,7 +185,7 @@ def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.L
                          endFrame=pl.col("endFrame").cast(pl.Int32),
                          ballHandlerId=pl.col("playerId").cast(pl.Int32),
                          ballDefenderId=pl.col("defenderId").cast(pl.Int32)))
-    return _stamp_event_spans(frames, touches, closed="both")
+    return stamp_spans(frames, touches, closed="both")
 
 
 def _with_ball_state(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
@@ -228,7 +207,7 @@ def _with_ball_state(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.Laz
                           endFrame=pl.col("endFrame").cast(pl.Int32),
                           inAir=pl.lit(state)))
     in_air = pl.concat([spans("passes", "pass"), spans("shots", "shot")])
-    return (_stamp_event_spans(frames, in_air, closed="both")
+    return (stamp_spans(frames, in_air, closed="both")
             .with_columns(ballState=pl.when(pl.col("ballHandlerId").is_not_null()).then(pl.lit("held"))
                                       .otherwise(pl.col("inAir").fill_null("loose"))
                                       .cast(pl.Enum(BALL_STATES)))
@@ -259,7 +238,7 @@ def _with_guarding(players: pl.LazyFrame, cache: Cache, game_id: int) -> pl.Lazy
                           startFrame=pl.col("startFrame").cast(pl.Int32),
                           endFrame=pl.col("endFrame").cast(pl.Int32),
                           guardingId=pl.col("offPlayerId").cast(pl.Int32)))
-    return (_stamp_event_spans(players, matchups, closed="both", by=("period", "playerId"))
+    return (stamp_spans(players, matchups, closed="both", by=("period", "playerId"))
             .with_columns(guardingId=pl.when(pl.col("teamId") == pl.col("offTeamId"))
                                        .then(None).otherwise(pl.col("guardingId"))))
 

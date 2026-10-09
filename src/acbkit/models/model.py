@@ -14,12 +14,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import permutations
 from typing import ClassVar
 
+import numpy as np
 import polars as pl
 
-__all__ = ["Model", "ModelError", "ball", "ball_handler"]
+__all__ = ["Model", "ModelError", "ball", "ball_handler", "best_pairing", "viterbi", "window_sum"]
 
+#: The 120 ways to pair five with five, and as a 25 x 120 matrix of which
+#: (row, column) cells each pairing uses, so all 120 totals are one matmul.
+_PAIRINGS = np.array(list(permutations(range(5))))
+_PAIRING_CELLS = np.zeros((25, len(_PAIRINGS)))
+_PAIRING_CELLS[np.arange(5) * 5 + _PAIRINGS, np.arange(len(_PAIRINGS))[:, None]] = 1.0
 
 class ModelError(ValueError):
     """These frames cannot carry this model."""
@@ -80,6 +87,10 @@ class Model:
         and event windows repeat a frame once per event."""
         return ["gameId", "period", "frameIdx"] + (["eventId"] if "eventId" in self.columns else [])
 
+    def _group_keys(self) -> list[str]:
+        """A frame's keys without `frameIdx`: what a run of frames lives inside."""
+        return [k for k in self._frame_keys() if k != "frameIdx"]
+
     def _player_keys(self) -> list[str]:
         """What identifies one player's run of frames."""
         return ["gameId", "period", "playerId"] + (["eventId"] if "eventId" in self.columns else [])
@@ -101,3 +112,63 @@ def ball(keys: list[str]) -> tuple[pl.Expr, pl.Expr]:
     A window, as `ball_handler`."""
     return (pl.coalesce(ball_handler("x", keys), "ballX"),
             pl.coalesce(ball_handler("y", keys), "ballY"))
+
+def best_pairing(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The cheapest one-to-one pairing of five rows with five columns.
+
+    `cost` is `(..., 5, 5)`; returns the total, `(...)`, and each row's column,
+    `(..., 5)`. All 120 pairings at once, as one matrix product against which
+    cells each uses: for five, far faster than a Hungarian solve per frame, and
+    4x faster than indexing the cells. To maximise, pass `-cost`.
+    """
+    totals = cost.reshape(*cost.shape[:-2], 25) @ _PAIRING_CELLS          # ... x 120
+    best = totals.argmin(-1)
+    return np.take_along_axis(totals, best[..., None], -1)[..., 0], _PAIRINGS[best]
+
+
+def window_sum(values: np.ndarray, group: np.ndarray, window: int) -> np.ndarray:
+    """`values` summed over `window` rows either side, never across a group.
+
+    `group` numbers the rows' runs 0, 1, 2, ... in order, so each run is
+    contiguous — a stint, a set. Prefix sums: one pass whatever the window.
+    """
+    n = len(values)
+    cs = np.zeros((n + 1, *values.shape[1:]), dtype=values.dtype)
+    np.cumsum(values, axis=0, out=cs[1:])
+    i = np.arange(n)
+    first = np.flatnonzero(np.diff(group, prepend=-1))
+    last = np.append(first[1:], n)
+    return cs[np.minimum(last[group], i + window + 1)] - cs[np.maximum(first[group], i - window)]
+
+
+def viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
+    """The most likely state per chain per frame, from evidence and a stay rate.
+
+    `log_e` is frames x chains x states, the log-likelihood of each state on
+    each frame; `run` numbers the stretches of frames each chain decodes alone
+    (a stoppage restarts it). A chain keeps its state with probability `stay`,
+    else moves to any other equally. Returns frames x chains state indices.
+    """
+    if len(log_e) == 0:
+        return np.empty(log_e.shape[:2], dtype=np.int8)
+    states = log_e.shape[2]
+    log_stay, log_switch = np.log(stay), np.log((1 - stay) / (states - 1))
+    to = np.arange(states, dtype=np.int8)
+    starts = np.flatnonzero(np.diff(run, prepend=-1))
+    length = np.diff(np.append(starts, len(run)))
+    delta, back = log_e[starts], np.empty(log_e.shape, dtype=np.int8)
+    for t in range(1, length.max()):
+        r = np.flatnonzero(length > t)
+        i = starts[r] + t
+        d = delta[r]                                               # run x def x att
+        best = d.argmax(2)
+        switch = np.take_along_axis(d, best[:, :, None], 2) + log_switch
+        back[i] = np.where(d + log_stay >= switch, to, best[:, :, None])
+        delta[r] = np.maximum(d + log_stay, switch) + log_e[i]
+    k, out = delta.argmax(2), np.empty(log_e.shape[:2], dtype=np.int8)
+    for t in range(length.max() - 1, -1, -1):
+        r = np.flatnonzero(length > t)
+        i = starts[r] + t
+        out[i] = k[r]
+        k[r] = np.take_along_axis(back[i], k[r][:, :, None], 2)[:, :, 0]
+    return out

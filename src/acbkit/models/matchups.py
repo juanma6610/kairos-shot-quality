@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from importlib.resources import files
-from itertools import permutations
 
 import numpy as np
 import polars as pl
@@ -33,7 +32,15 @@ from scipy.optimize import linear_sum_assignment
 
 from acbkit.court import COURT_ZONES, FIBA, distance, distance_to_hoop, in_paint
 from acbkit.models.kinematics import COD_MIN_SPEED, oriented_velocity
-from acbkit.models.model import Model, ModelError, ball, ball_handler
+from acbkit.models.model import (
+    Model,
+    ModelError,
+    ball,
+    ball_handler,
+    best_pairing,
+    viterbi,
+    window_sum,
+)
 from acbkit.models.space import LANE_OPEN_DISTANCE, _to_segment, court_zone
 from acbkit.window import FPS
 
@@ -316,8 +323,7 @@ class Matchups(Model):
         if (p.group_by(keys).len()["len"] != 25).any():
             raise ModelError("pressure needs five players a side on every frame.")
         score = p["pressure"].to_numpy().reshape(-1, 5, 5)                 # frame x def x att
-        perms = np.array(list(permutations(range(5))))                     # 120 pairings
-        best = perms[score[:, np.arange(5), perms].sum(-1).argmax(1)]      # frame x def -> att
+        _, best = best_pairing(-score)                                     # frame x def -> att
         matched = (np.arange(5) == best[:, :, None]).ravel()
         return p.with_columns(matched=pl.Series(matched)).lazy()
 
@@ -432,13 +438,9 @@ class Matchups(Model):
         mu = g_o * xy[:, 5:] + g_b * ball[:, None] + g_h * np.array([FIBA.hoop_x, FIBA.hoop_y])           # frames x att x 2
         log_e = -((xy[:, :5, None] - mu[:, None]) ** 2).sum(-1) / (2 * self.guard_sigma ** 2)
         window = round(self.switch_window * FPS)
-        primary = _primaries(_viterbi(log_e, run, self.stay_rate), stint, window)
+        primary = _primaries(viterbi(log_e, run, self.stay_rate), stint, window)
         off = np.where(np.arange(5) == primary[:, :, None], 0.0, -self.off_primary_cost / FPS)
-        return _viterbi(log_e + off, run, self.stay_rate), primary
-
-    def _group_keys(self) -> list[str]:
-        """A frame's keys without `frameIdx`: what a run of frames lives inside."""
-        return [k for k in self._frame_keys() if k != "frameIdx"]
+        return viterbi(log_e + off, run, self.stay_rate), primary
 
     def _defence(self, keep: pl.Expr | None = None) -> pl.LazyFrame:
         """Defender rows with a guarded attacker; `keep`, if given, filters frames first."""
@@ -552,31 +554,6 @@ def expected_pressure() -> pl.DataFrame:
             .select("attackerZone", "ballZone", "onBall", "expectedPressure"))
 
 
-def _viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
-    """Most likely attacker per defender per frame, each defender its own chain.
-    """
-    log_stay, log_switch = np.log(stay), np.log((1 - stay) / 4)
-    to = np.arange(5, dtype=np.int8)
-    starts = np.flatnonzero(np.diff(run, prepend=-1))
-    length = np.diff(np.append(starts, len(run)))
-    delta, back = log_e[starts], np.empty(log_e.shape, dtype=np.int8)
-    for t in range(1, length.max()):
-        r = np.flatnonzero(length > t)
-        i = starts[r] + t
-        d = delta[r]                                               # run x def x att
-        best = d.argmax(2)
-        switch = np.take_along_axis(d, best[:, :, None], 2) + log_switch
-        back[i] = np.where(d + log_stay >= switch, to, best[:, :, None])
-        delta[r] = np.maximum(d + log_stay, switch) + log_e[i]
-    k, out = delta.argmax(2), np.empty(log_e.shape[:2], dtype=np.int8)
-    for t in range(length.max() - 1, -1, -1):
-        r = np.flatnonzero(length > t)
-        i = starts[r] + t
-        out[i] = k[r]
-        k[r] = np.take_along_axis(back[i], k[r][:, :, None], 2)[:, :, 0]
-    return out
-
-
 def _primaries(k: np.ndarray, stint: np.ndarray, window: int) -> np.ndarray:
     """Each defender's primary attacker per frame: most frames together within
     `window` frames either side, inside the stint, matched one-to-one.
@@ -584,14 +561,8 @@ def _primaries(k: np.ndarray, stint: np.ndarray, window: int) -> np.ndarray:
     The counts change slowly, so the matching is solved only on frames whose
     counts differ from the frame before and carried forward otherwise.
     """
-    n = len(k)
-    cs = np.zeros((n + 1, 5, 5), dtype=np.int32)                          # prefix sums
-    np.cumsum(np.eye(5, dtype=np.int32)[k], axis=0, out=cs[1:])           # frames x def x att
-    i = np.arange(n)
-    first = np.flatnonzero(np.diff(stint, prepend=-1))
-    last = np.append(first[1:], n)
-    counts = cs[np.minimum(last[stint], i + window + 1)] - cs[np.maximum(first[stint], i - window)]
-    new = np.ones(n, dtype=bool)
+    counts = window_sum(np.eye(5, dtype=np.int32)[k], stint, window)    # frames x def x att
+    new = np.ones(len(k), dtype=bool)
     new[1:] = (counts[1:] != counts[:-1]).any((1, 2))
     solved = np.array([linear_sum_assignment(-c)[1] for c in counts[new]])
     return solved[np.cumsum(new) - 1]

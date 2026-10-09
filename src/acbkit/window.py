@@ -14,7 +14,7 @@ import polars as pl
 
 __all__ = ["FPS", "OVERTIME_SECONDS", "PERIOD_SECONDS", "WindowError",
            "clock_seconds", "fill_attacking_team", "orient", "period_seconds",
-           "window", "windows"]
+           "stamp_spans", "window", "windows"]
 
 #: Tracking frame rate, measured against `gameClock` across all ten games.
 FPS = 25
@@ -208,4 +208,23 @@ def orient(frames: pl.LazyFrame, signs: pl.DataFrame) -> pl.LazyFrame:
                   .with_columns(pl.col(c) * pl.col("sign") for c in flip))
 
 
+def stamp_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str,
+                       by: tuple[str, ...] = ("period",)) -> pl.LazyFrame:
+    """Label each frame with the event span it falls in, null where it falls in none.
 
+    `spans` carries `by` (the period, plus `playerId` for a span that belongs to
+    one player), `startFrame`, `endFrame` and the columns to stamp.
+    An as-of join backwards on `startFrame` finds the latest span to start at or
+    before the frame; `closed` says whether its `endFrame` belongs to it — "left"
+    when spans abut and `endFrame` is the next one's start, "both" when it is the
+    last frame of the span.
+    """
+    end = pl.col("endFrame")
+    inside = pl.col("frameIdx") < end if closed == "left" else pl.col("frameIdx") <= end
+    values = [c for c in spans.collect_schema().names()
+              if c not in (*by, "startFrame", "endFrame")]
+    return (frames.sort("frameIdx")
+                  .join_asof(spans.sort("startFrame"), left_on="frameIdx",
+                             right_on="startFrame", by=list(by), strategy="backward")
+                  .with_columns(pl.when(inside).then(pl.col(c)).alias(c) for c in values)
+                  .drop("startFrame", "endFrame"))

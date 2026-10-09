@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "Court", "distance", "distance_to_hoop", "grid", "in_paint",
-           "in_restricted_area", "is_corner", "is_inside", "is_middle", "is_three"]
+__all__ = ["COURT_ZONES", "FAR_DISTANCE", "FIBA", "FT_PER_M", "MIDDLE_ANGLE", "SPOT_MARGIN", "Court", "distance",
+           "distance_to_hoop", "grid", "in_paint", "in_restricted_area", "is_corner", "is_inside",
+           "is_middle", "is_three", "spots"]
 
 
 #: Feet per metre. The data is in feet.
@@ -29,6 +30,10 @@ COURT_ZONES = ("ra", "key",
                "left corner three", "left wing three", "middle three", "right wing three",
                "right corner three",
                "far", "backcourt")
+
+#: Feet outside the three-point arc that a perimeter spot (top, wing, high wing)
+#: stands. Convention; players' mean offset from each spot is 1-3.5 ft.
+SPOT_MARGIN = 3.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,31 @@ def is_corner(x, y, court: Court = FIBA):
 def is_middle(x, y, court: Court = FIBA):
     """Within `MIDDLE_ANGLE` of straight out from the hoop."""
     return abs(y - court.hoop_y) <= math.tan(math.radians(MIDDLE_ANGLE)) * (x - court.hoop_x)
+
+
+def spots(court: Court = FIBA) -> dict[str, tuple[float, float]]:
+    """The half court's named spots, attack-normalised, from its lines.
+
+    `top`, then `wing`, `corner`, `high wing` (the free-throw line extended,
+    outside the arc), `elbow`, `block` and `high block`, each with ` L` (positive
+    y) and ` R`. Perimeter spots stand `SPOT_MARGIN` outside the arc.
+    """
+    hx, lane = court.hoop_x, court.paint_width / 2
+    r = court.three_point_radius + SPOT_MARGIN
+    free_throw = -court.x_limit + court.free_throw_x
+    block_x = hx + 3.0                                     # just above the hoop, outside the lane
+    left = {
+        "wing": (hx + r / 2 ** 0.5, r / 2 ** 0.5),
+        "corner": (hx, (court.corner_three_y + court.y_limit) / 2),
+        "high wing": (free_throw, (r ** 2 - (free_throw - hx) ** 2) ** 0.5),
+        "elbow": (free_throw, lane),
+        "block": (block_x, lane + 1.0),
+        "high block": ((block_x + free_throw) / 2, lane + 1.0),
+    }
+    out = {"top": (hx + r, 0.0)}
+    for name, (x, y) in left.items():
+        out[f"{name} L"], out[f"{name} R"] = (x, y), (x, -y)
+    return out
 
 
 def grid(step: float, court: Court = FIBA) -> tuple[np.ndarray, float, tuple[int, int]]:

@@ -127,3 +127,18 @@ def test_distance_works_on_floats_arrays_and_expressions():
     assert distance(np.zeros(2), np.zeros(2), np.array([3.0, 6.0]), np.array([4.0, 8.0])).tolist() == [5.0, 10.0]
     df = pl.DataFrame({"x": [0.0], "y": [0.0], "tx": [3.0], "ty": [4.0]})
     assert df.select(distance(pl.col("x"), pl.col("y"), pl.col("tx"), pl.col("ty"))).item() == 5.0
+
+
+def test_spots_sit_where_their_names_say():
+    from acbkit.court import spots
+
+    s = spots()
+    assert len(s) == 13
+    for name, (x, y) in s.items():
+        if name.endswith(" L"):                                 # every left spot has its mirror
+            assert s[name[:-2] + " R"] == (x, -y) and y > 0
+    for name in ("top", "wing L", "corner L", "high wing L"):    # perimeter: beyond the line
+        assert is_three(*s[name])
+    for name in ("elbow L", "block L", "high block L"):          # inside it
+        assert not is_three(*s[name])
+    assert in_paint(*s["elbow L"]) and not in_paint(*s["block L"])   # elbow on the lane line, block just off it

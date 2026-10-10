@@ -223,8 +223,11 @@ def stamp_spans(frames: pl.LazyFrame, spans: pl.LazyFrame, *, closed: str,
     inside = pl.col("frameIdx") < end if closed == "left" else pl.col("frameIdx") <= end
     values = [c for c in spans.collect_schema().names()
               if c not in (*by, "startFrame", "endFrame")]
+    # Both sides are sorted on the join key here, so sorted within every `by` group
+    # too: polars cannot check that with `by` and would warn on every call.
     return (frames.sort("frameIdx")
                   .join_asof(spans.sort("startFrame"), left_on="frameIdx",
-                             right_on="startFrame", by=list(by), strategy="backward")
+                             right_on="startFrame", by=list(by), strategy="backward",
+                             check_sortedness=False)
                   .with_columns(pl.when(inside).then(pl.col(c)).alias(c) for c in values)
                   .drop("startFrame", "endFrame"))

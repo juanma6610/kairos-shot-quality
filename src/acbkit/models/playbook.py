@@ -31,18 +31,27 @@ import numpy as np
 import polars as pl
 
 from acbkit.court import spots
-from acbkit.models.model import Model, ball, best_pairing, viterbi, window_sum
+from acbkit.models.model import (
+    _PAIRINGS,
+    Model,
+    ball,
+    best_pairing,
+    viterbi,
+    window_sum,
+)
 from acbkit.window import FPS, stamp_spans
 
 __all__ = [
     "ACTIONS",
     "ACTION_TABLES",
     "ALIGNMENTS",
+    "DTW_BAND",
     "FIT_SIGMA",
     "LATE_CLOCK",
     "LOOSE_FIT",
     "MIN_SIGNATURE_SECONDS",
     "OFF_PRIMARY_COST",
+    "PAIRING_SAMPLES",
     "PHASES",
     "PRIMARY_WINDOW",
     "SIGNATURE_HZ",
@@ -113,6 +122,13 @@ SIGNATURE_HZ = 5
 #: that would otherwise be "identical" to each other. Longer cut-offs leave the
 #: same-team rate of nearest neighbours where it is (16-17%) and lose sets.
 MIN_SIGNATURE_SECONDS = 1.0
+#: Sakoe-Chiba band of `set_distances`: how far, as a share of the longer set,
+#: the warping may stray from the diagonal. 20% gives the same neighbours as no
+#: band in half the time; 10% or a 2x length limit change nothing either.
+DTW_BAND = 0.2
+#: Points along each set, evenly spaced over its own length, on which two sets'
+#: attackers are paired before DTW. Convention.
+PAIRING_SAMPLES = 10
 
 #: The shipped event tables whose events are a set's actions: what the offence
 #: runs from its alignment. Not passes or dribbles (every play has several),
@@ -431,15 +447,22 @@ def set_distances(signatures: pl.DataFrame) -> pl.DataFrame:
     """How far apart every two sets are, by dynamic time warping.
 
     One row per pair of sets, each pair once: `setId`, `otherId`, `distance`,
-    the mean feet between corresponding paths (five attackers by slot, and the
-    ball) along the cheapest way to line the two sets up in time — so the same
-    play run faster or slower stays close. The smaller of the other set as
-    played and mirrored; for a symmetric template, mirroring also swaps the L
-    and R slots. Takes `Playbook.signatures`, pooled over any number of games.
+    the mean feet between corresponding paths (the five attackers, and the
+    ball) along the cheapest way to line the two sets up in time (within
+    `DTW_BAND`) — so the same play run faster or slower stays close. Takes
+    `Playbook.signatures`, pooled over any number of games.
+
+    Which attacker corresponds to which is decided per pair, not by role slot:
+    the cheapest of the 120 pairings over `PAIRING_SAMPLES` points along each
+    set. So a play matches itself whatever alignment label each instance got —
+    labels flicker between near-tied templates — and the mirror image is just
+    the other set flipped, the pairing finding which side is which. The smaller
+    of the two. Against slot-by-slot matching, a set's nearest from another game
+    is its own team's 5% of the time rather than 2% (chance 2%).
     """
-    sets, xy, mirror, offsets, has_mirror = _paths(signatures)
+    sets, xy, offsets = _paths(signatures)
     i, j = np.triu_indices(len(sets), 1)
-    distance = _pairwise_dtw(xy, mirror, offsets, has_mirror)
+    distance = _pairwise_dtw(xy, offsets)
     return pl.DataFrame({"setId": sets["setId"].gather(i), "otherId": sets["setId"].gather(j),
                          "distance": distance})
 
@@ -460,24 +483,22 @@ def nearest(signatures: pl.DataFrame, set_id: str, k: int = 10) -> pl.DataFrame:
     KeyError
         If `set_id` has no signature: sets with no labelled frame have none.
     """
-    sets, xy, mirror, offsets, has_mirror = _paths(signatures)
+    sets, xy, offsets = _paths(signatures)
     found = sets["setId"].index_of(set_id)
     if found is None:
         raise KeyError(f"{set_id!r} has no signature; sets with no labelled frame have none. "
                        f"Pick one from `signatures['setId']`.")
-    distance = _one_to_all(xy[offsets[found]:offsets[found + 1]], xy, mirror, offsets, has_mirror)
+    distance = _one_to_all(xy[offsets[found]:offsets[found + 1]], xy, offsets)
     return (sets.with_columns(distance=pl.Series(distance))
             .filter(pl.col("setId") != set_id)
             .sort("distance")
             .head(k))
 
 
-def _paths(signatures: pl.DataFrame) -> tuple[pl.DataFrame, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _paths(signatures: pl.DataFrame) -> tuple[pl.DataFrame, np.ndarray, np.ndarray]:
     """What the DTW comparisons need from `Playbook.signatures`: one row per set
     (where it is on film, and its alignment); every set's samples stacked, samples
-    x 6 paths x (x, y), and the same mirrored; where each set's samples start; and
-    whether a set has a mirror image to compare (symmetric templates only — for
-    those, mirroring also swaps the L and R slots)."""
+    x 6 paths x (x, y); and where each set's samples start."""
     sig = signatures.sort("setId", "sample", "slot")
     group = [c for c in ("gameId", "period", "eventId") if c in sig.columns]
     sets = (sig.filter(pl.col("slot") == 0).group_by("setId", maintain_order=True).first()
@@ -485,65 +506,86 @@ def _paths(signatures: pl.DataFrame) -> tuple[pl.DataFrame, np.ndarray, np.ndarr
                     alignment="alignment"))
     samples = sig.group_by("setId", maintain_order=True).len()["len"].to_numpy() // 6
     xy = sig.select("x", "y").to_numpy().astype(np.float64).reshape(-1, 6, 2)
-    offsets = np.r_[0, np.cumsum(samples)]
-    mirror, has_mirror = xy * np.array([1.0, -1.0]), np.zeros(len(sets), dtype=np.bool_)
-    for i, template in enumerate(sets["alignment"].to_physical().to_numpy()):
-        names = list(_SPOT_NAMES[template, 0])
-        if set(_SPOT_NAMES[template, 1]) == set(names):
-            to = [names.index(n) for n in _SPOT_NAMES[template, 1]] + [5]
-            mirror[offsets[i]:offsets[i + 1], to] = mirror[offsets[i]:offsets[i + 1]].copy()
-            has_mirror[i] = True
-    return sets, xy, mirror, offsets, has_mirror
+    return sets, xy, np.r_[0, np.cumsum(samples)]
 
 
 @numba.njit(cache=False)
-def _dtw(a: np.ndarray, b: np.ndarray) -> float:
-    """DTW between two sets' paths (samples x 6 x 2), as mean feet per path per step."""
+def _pairing(a: np.ndarray, b: np.ndarray, flip: float) -> np.ndarray:
+    """Which of b's paths goes with each of a's: the cheapest of the 120 pairings
+    of the five attackers over `PAIRING_SAMPLES` points spread along each set; the
+    ball (5) stays with the ball. b's y is multiplied by `flip`."""
     n, m = len(a), len(b)
+    cost = np.zeros((5, 5))
+    for s in range(PAIRING_SAMPLES):
+        i, j = s * (n - 1) // (PAIRING_SAMPLES - 1), s * (m - 1) // (PAIRING_SAMPLES - 1)
+        for p in range(5):
+            for q in range(5):
+                dx, dy = a[i, p, 0] - b[j, q, 0], a[i, p, 1] - flip * b[j, q, 1]
+                cost[p, q] += np.sqrt(dx * dx + dy * dy)
+    best, choice = np.inf, 0
+    for k in range(len(_PAIRINGS)):
+        total = 0.0
+        for p in range(5):
+            total += cost[p, _PAIRINGS[k, p]]
+        if total < best:
+            best, choice = total, k
+    pair = np.full(6, 5)
+    pair[:5] = _PAIRINGS[choice]
+    return pair
+
+
+@numba.njit(cache=False)
+def _dtw(a: np.ndarray, b: np.ndarray, pair: np.ndarray, flip: float, band: float) -> float:
+    """DTW between two sets' paths (samples x 6 x 2), a's path p against b's
+    `pair[p]` with b's y times `flip`, the warping kept within `band` (a share of
+    the longer set; 0 for none) of the diagonal. Mean feet per path per step."""
+    n, m = len(a), len(b)
+    width = n + m if band == 0 else max(abs(n - m), int(np.ceil(band * max(n, m))))
     prev, cur = np.full(m + 1, np.inf), np.full(m + 1, np.inf)
     prev[0] = 0.0
     for i in range(1, n + 1):
-        cur[0] = np.inf
-        for j in range(1, m + 1):
+        cur[:] = np.inf
+        centre = i * m / n
+        for j in range(max(1, int(centre) - width), min(m, int(np.ceil(centre)) + width) + 1):
             step = 0.0
             for p in range(6):
-                dx, dy = a[i - 1, p, 0] - b[j - 1, p, 0], a[i - 1, p, 1] - b[j - 1, p, 1]
+                q = pair[p]
+                dx, dy = a[i - 1, p, 0] - b[j - 1, q, 0], a[i - 1, p, 1] - flip * b[j - 1, q, 1]
                 step += np.sqrt(dx * dx + dy * dy)
             cur[j] = step + min(prev[j], cur[j - 1], prev[j - 1])
         prev, cur = cur, prev
     return prev[m] / (n + m) / 6
 
 
+@numba.njit(cache=False)
+def _distance(a: np.ndarray, b: np.ndarray) -> float:
+    """`set_distances` for one pair: paired, as played and flipped, the smaller."""
+    d = np.inf
+    for flip in (1.0, -1.0):
+        d = min(d, _dtw(a, b, _pairing(a, b, flip), flip, DTW_BAND))
+    return d
+
+
 @numba.njit(parallel=True, cache=False)
-def _pairwise_dtw(xy: np.ndarray, mirror: np.ndarray, offsets: np.ndarray,
-                  has_mirror: np.ndarray) -> np.ndarray:
-    """`_dtw` for every pair i < j, in `np.triu_indices` order, the smaller of j
-    as played and mirrored."""
+def _pairwise_dtw(xy: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """`_distance` for every pair i < j, in `np.triu_indices` order."""
     k = len(offsets) - 1
     out = np.empty(k * (k - 1) // 2)
     for i in numba.prange(k):
         a = xy[offsets[i]:offsets[i + 1]]
         first = i * k - i * (i + 1) // 2
         for j in range(i + 1, k):
-            d = _dtw(a, xy[offsets[j]:offsets[j + 1]])
-            if has_mirror[j]:
-                d = min(d, _dtw(a, mirror[offsets[j]:offsets[j + 1]]))
-            out[first + j - i - 1] = d
+            out[first + j - i - 1] = _distance(a, xy[offsets[j]:offsets[j + 1]])
     return out
 
 
 @numba.njit(parallel=True, cache=False)
-def _one_to_all(a: np.ndarray, xy: np.ndarray, mirror: np.ndarray, offsets: np.ndarray,
-                has_mirror: np.ndarray) -> np.ndarray:
-    """`_dtw` from one set's paths `a` to every set, the smaller of as played
-    and mirrored."""
+def _one_to_all(a: np.ndarray, xy: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """`_distance` from one set's paths `a` to every set."""
     k = len(offsets) - 1
     out = np.empty(k)
     for j in numba.prange(k):
-        d = _dtw(a, xy[offsets[j]:offsets[j + 1]])
-        if has_mirror[j]:
-            d = min(d, _dtw(a, mirror[offsets[j]:offsets[j + 1]]))
-        out[j] = d
+        out[j] = _distance(a, xy[offsets[j]:offsets[j + 1]])
     return out
 
 
@@ -557,11 +599,11 @@ def clusters(signatures: pl.DataFrame, n: int) -> pl.DataFrame:
     the total distance most, then members to their nearest medoid and each
     medoid to its most central member until nothing moves. Deterministic.
     """
-    sets, xy, mirror, offsets, has_mirror = _paths(signatures)
+    sets, xy, offsets = _paths(signatures)
     k = len(sets)
     square = np.zeros((k, k))
     i, j = np.triu_indices(k, 1)
-    square[i, j] = _pairwise_dtw(xy, mirror, offsets, has_mirror)
+    square[i, j] = _pairwise_dtw(xy, offsets)
     square += square.T
     medoids = [int(square.sum(1).argmin())]
     while len(medoids) < n:                                  # greedy start: biggest cut in total distance

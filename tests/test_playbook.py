@@ -333,6 +333,8 @@ def a_play(t: int = 12, seed: int = 0) -> np.ndarray:
 
 
 def test_dtw_matches_a_plain_reference():
+    """With no band and paths in order, `_dtw` is textbook DTW; a band can only
+    cost more, never less."""
     from acbkit.models.playbook import _dtw
 
     def reference(a, b):
@@ -344,36 +346,36 @@ def test_dtw_matches_a_plain_reference():
                 step = np.linalg.norm(a[i - 1] - b[j - 1], axis=1).sum()
                 d[i, j] = step + min(d[i - 1, j], d[i, j - 1], d[i - 1, j - 1])
         return d[n, m] / (n + m) / 6
-    a, b = a_play(9, 1), a_play(13, 2)
-    assert _dtw(a, b) == pytest.approx(reference(a, b))
+    a, b, order = a_play(9, 1), a_play(13, 2), np.arange(6)
+    assert _dtw(a, b, order, 1.0, 0.0) == pytest.approx(reference(a, b))
+    assert _dtw(a, b, order, 1.0, 0.2) >= _dtw(a, b, order, 1.0, 0.0)
 
 
-def test_the_same_play_slower_or_to_the_other_side_is_no_distance():
-    from acbkit.models.playbook import TEMPLATES, set_distances
-
-    play = a_play()
-    slower = np.repeat(play, 2, 0)                                    # every step held twice
-    names = list(TEMPLATES["horns"])
-    to = [names.index(n.translate(str.maketrans("LR", "RL"))) for n in names] + [5]
-    other_side = np.empty_like(play)
-    other_side[:, to] = play * (1, -1)                                # flipped, L and R slots swapped
-    different = a_play(seed=7)
-    d = set_distances(pl.concat([signature("a", play), signature("b", slower),
-                                 signature("c", other_side), signature("d", different)]))
-    got = {(r["setId"], r["otherId"]): r["distance"] for r in d.iter_rows(named=True)}
-    assert d.height == 6                                              # each pair once
-    assert got[("a", "b")] == pytest.approx(0.0, abs=1e-9)
-    assert got[("a", "c")] == pytest.approx(0.0, abs=1e-9)
-    assert got[("a", "d")] > 1.0
-
-
-def test_an_asymmetric_template_is_not_compared_mirrored():
+def test_the_same_play_slower_shuffled_or_to_the_other_side_is_no_distance():
+    """Paths are paired per comparison, so neither the slot order nor the side
+    the play is run to matters; the ball stays the ball."""
     from acbkit.models.playbook import set_distances
 
     play = a_play()
-    d = set_distances(pl.concat([signature("a", play, "4-out 1-in"),
-                                 signature("b", play * (1, -1), "4-out 1-in")]))
-    assert d["distance"].item() > 1.0
+    slower = np.repeat(play, 2, 0)                                    # every step held twice
+    shuffled = play[:, [3, 0, 4, 1, 2, 5]]                            # other slot labels, same players
+    other_side = play[:, [1, 0, 3, 2, 4, 5]] * (1, -1)                # flipped, any slot order
+    different = a_play(seed=7)
+    d = set_distances(pl.concat([signature("a", play), signature("b", slower), signature("c", shuffled),
+                                 signature("d", other_side, "4-out 1-in"), signature("e", different)]))
+    got = {(r["setId"], r["otherId"]): r["distance"] for r in d.iter_rows(named=True)}
+    assert d.height == 10                                             # each pair once
+    for other in "bcd":
+        assert got[("a", other)] == pytest.approx(0.0, abs=1e-9)
+    assert got[("a", "e")] > 1.0
+
+
+def test_the_ball_is_never_paired_with_an_attacker():
+    from acbkit.models.playbook import _pairing
+
+    play = a_play()
+    swapped = play[:, [5, 1, 2, 3, 4, 0]]                             # ball and slot 0 traded
+    assert _pairing(play, swapped, 1.0)[5] == 5
 
 
 def test_nearest_ranks_the_others_closest_first():
@@ -381,7 +383,7 @@ def test_nearest_ranks_the_others_closest_first():
 
     play = a_play()
     sig = pl.concat([signature("query", play), signature("twin", np.repeat(play, 2, 0)),
-                     signature("near", play + 2.0), signature("far", a_play(seed=9))])
+                     signature("near", play + 0.5), signature("far", a_play(seed=9) + 8.0)])
     got = nearest(sig, "query", k=2)
     assert got["setId"].to_list() == ["twin", "near"]
     assert got["distance"][0] == pytest.approx(0.0, abs=1e-9) and got["distance"].is_sorted()

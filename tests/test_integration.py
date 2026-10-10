@@ -510,9 +510,13 @@ def test_signatures_cover_every_set_with_a_labelled_frame(real_cache):
     assert per["samples"].median() == 40
 
 
-def test_a_sets_nearest_play_comes_from_its_own_team_three_times_chance(real_cache):
-    """Teams run their sets repeatedly: the nearest of 1,469 others is the same
-    team's 17% of the time, against 6% by chance."""
+def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chance(real_cache):
+    """Teams run their sets again: restricted to other games — so a team repeating
+    itself within a game, or a game's own quirks, cannot count — a set's nearest
+    is its own team's 4.8% of the time, against 1.6% by chance. Slot-by-slot
+    matching scored exactly chance here."""
+    import numpy as np
+
     from acbkit.load import Season
     from acbkit.models.playbook import Playbook, set_distances
     from acbkit.window import orient
@@ -522,11 +526,37 @@ def test_a_sets_nearest_play_comes_from_its_own_team_three_times_chance(real_cac
                      for g in s.game_ids])
     d = set_distances(sig)
     assert d.height == 1470 * 1469 // 2
-    both = pl.concat([d, d.select(setId="otherId", otherId="setId", distance="distance")])
-    team = sig.group_by("setId").agg(pl.col("offTeamId").first())
-    first = (both.sort("distance").group_by("setId", maintain_order=True).first()
-             .join(team, on="setId").join(team.rename({"setId": "otherId", "offTeamId": "other"}), on="otherId"))
-    counts = team.group_by("offTeamId").len()["len"]
-    chance = (counts * (counts - 1)).sum() / (len(team) * (len(team) - 1))
-    assert (first["offTeamId"] == first["other"]).mean() == pytest.approx(0.17, abs=0.01)
-    assert chance == pytest.approx(0.06, abs=0.01)
+    meta = sig.group_by("setId").agg(pl.col("offTeamId", "gameId").first()).sort("setId")
+    index = {x: i for i, x in enumerate(meta["setId"])}
+    team, game = meta["offTeamId"].to_numpy(), meta["gameId"].to_numpy()
+    square = np.full((len(meta), len(meta)), np.inf)
+    i, j = d["setId"].replace_strict(index).to_numpy(), d["otherId"].replace_strict(index).to_numpy()
+    square[i, j] = square[j, i] = d["distance"].to_numpy()
+    other = game[:, None] != game[None, :]
+    nearest = np.where(other, square, np.inf).argmin(1)
+    chance = ((team[:, None] == team[None, :]) & other).sum() / other.sum()
+    assert (team[nearest] == team).mean() == pytest.approx(0.048, abs=0.003)
+    assert chance == pytest.approx(0.016, abs=0.001)
+
+
+def test_crashers_raise_the_offensive_rebound_rate_and_balance_cuts_transition(real_cache):
+    """Thresholds come from where rebounds are taken, so these rates are checks:
+    offensive rebounds 15% with no crasher to 42% with three; after a defensive
+    rebound, the opponent's next chance is transition 48% with nobody back, 21% with two."""
+    from acbkit.load import Season
+    from acbkit.models.rebounding import REBOUND_WINDOW, Rebounding
+
+    t = Season(real_cache).tracked
+    shots, rebounds = t.events("shots"), t.events("rebounds")
+    r = Rebounding(t.event_windows(shots, after=REBOUND_WINDOW))
+    offensive = (r.crash(shots).collect()
+                 .join(rebounds.filter("fgReb", "rebounded").select("shotId", "defensive"), on="shotId")
+                 .group_by("crashers").agg((~pl.col("defensive")).mean()).sort("crashers"))
+    rate = dict(offensive.iter_rows())
+    assert [round(rate[c], 2) for c in range(4)] == [0.15, 0.26, 0.32, 0.42]
+    transition = (r.balance(rebounds).collect()
+                  .join(rebounds.select(reboundId="id", nextChanceId="nextChanceId"), on="reboundId")
+                  .join(t.events("chances").select(nextChanceId="id", transition="transition"), on="nextChanceId")
+                  .group_by("back").agg(pl.col("transition").mean()))
+    rate = dict(transition.iter_rows())
+    assert [round(rate[b], 2) for b in range(3)] == [0.48, 0.36, 0.21]

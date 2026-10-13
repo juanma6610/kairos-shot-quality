@@ -35,11 +35,11 @@ def build_orientation(cache: Cache, *, tolerance: float = 1.0) -> None:
     into the attacking team's frame — the same sign for all ten players.
     """
     shots = pl.scan_parquet(cache.events("shots")).select(
-        gameId=pl.col("gameId").cast(pl.Int32),
-        period=pl.col("period").cast(pl.Int8),
+        gameId=pl.col("gameId"),
+        period=pl.col("period"),
         frameIdx=pl.col("startFrame"),
-        playerId=pl.col("shooterId").cast(pl.Int32),
-        teamId=pl.col("offTeamId").cast(pl.Int32),
+        playerId=pl.col("shooterId"),
+        teamId=pl.col("offTeamId"),
         x=pl.col("location").list.get(0),
         y=pl.col("location").list.get(1),
     )

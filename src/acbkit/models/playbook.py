@@ -430,8 +430,7 @@ def action_sequences(sets: pl.DataFrame, events: dict[str, pl.DataFrame]) -> pl.
     named = {"off_ball_screens": "off-ball screen", "drives": "drive", "posts": "post",
              "isolations": "isolation"}
     found = pl.concat([
-        table.lazy().select(gameId=pl.col("gameId").cast(pl.Int32), period=pl.col("period").cast(pl.Int8),
-                            frameIdx=pl.col("startFrame").cast(pl.Int32),
+        table.lazy().select("gameId", "period", frameIdx="startFrame",
                             action=pl.lit(names[name]) + pl.col("locationType") if name in names
                             else pl.lit(named[name]))
         for name, table in events.items()])

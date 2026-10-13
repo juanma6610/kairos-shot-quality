@@ -420,7 +420,9 @@ def test_action_sequences_name_order_and_keep_only_actions_inside_a_set():
                          "startFrame": [10, 100], "endFrame": [60, 140]},
                         schema_overrides={"gameId": pl.Int32, "period": pl.Int8, "startFrame": pl.Int32,
                                           "endFrame": pl.Int32})
-    event = lambda frames, **extra: pl.DataFrame({"gameId": 1, "period": 1, "startFrame": frames, **extra})
+    keys = {"gameId": pl.Int32, "period": pl.Int8, "startFrame": pl.Int32}       # as the cache stores them
+    event = lambda frames, **extra: pl.DataFrame({"gameId": 1, "period": 1, "startFrame": frames, **extra},
+                                                 schema_overrides=keys)
     acts = action_sequences(sets, {
         "picks": event([40, 5, 120], locationType=["wing", "middle", "stepUp"]),   # frame 5 is before s1
         "drives": event([50]),

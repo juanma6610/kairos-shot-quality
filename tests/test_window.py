@@ -16,9 +16,17 @@ from acbkit.window import (
     window,
     windows,
 )
-from tests.conftest import AWAY_TEAM, GAME_IDS, HOME_TEAM, SIGNS, _xy
+from tests.conftest import (
+    AWAY_PLAYERS,
+    AWAY_TEAM,
+    GAME_IDS,
+    HOME_PLAYERS,
+    HOME_TEAM,
+    SIGNS,
+    _xy,
+)
 
-N_PLAYERS = 4
+N_PLAYERS = len(HOME_PLAYERS) + len(AWAY_PLAYERS)
 
 
 @pytest.fixture

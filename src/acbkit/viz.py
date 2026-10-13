@@ -20,7 +20,7 @@ import polars as pl
 from matplotlib.axes import Axes
 from mplbasketball import Court as _MplCourt
 
-__all__ = ["centroid", "control", "court", "hull", "shot_chart", "snapshot", "voronoi"]
+__all__ = ["centroid", "control", "court", "hull", "shot_chart", "snapshot", "trajectories", "voronoi"]
 
 #: Holds no state and reads nothing: court parameters only.
 _FIBA = _MplCourt(court_type="fiba", origin="center", units="ft")
@@ -121,6 +121,34 @@ def snapshot(frame: pl.DataFrame, ax: Axes | None = None, *, jerseys: bool = Tru
         ball = frame.row(0, named=True)
         ax.scatter(ball["ballX"], ball["ballY"], s=40, zorder=5,
                    color="#f0a30a", edgecolor="black", linewidth=0.3, label="ball")
+    return ax
+
+
+def trajectories(frames: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
+    """Draw each player's path over a span, attack red and defence blue.
+
+    A dot marks where each player ends, and the ball's path is drawn when
+    `ballX` is attached. The ball is always extrapolated, never detected.
+
+    Parameters
+    ----------
+    frames
+        Oriented rows of one span — one event's window, say a shot's last few
+        seconds up to release. Every row given is drawn, so filter first.
+    **kwargs
+        Passed to the players' `Axes.plot`, e.g. `linewidth` or `alpha`.
+    """
+    if ax is None:
+        ax = court()
+    style = {"linewidth": 1.2, "alpha": 0.9, "zorder": 3} | kwargs
+    for _, path in frames.sort("period", "frameIdx").group_by("playerId", maintain_order=True):
+        color = _team_color(path.row(0, named=True))
+        ax.plot(path["x"], path["y"], color=color, **style)
+        ax.scatter(path["x"][-1], path["y"][-1], s=40, color=color, zorder=4)
+    if "ballX" in frames.columns:
+        ball = frames.unique(["period", "frameIdx"]).sort("period", "frameIdx")
+        ax.plot(ball["ballX"], ball["ballY"], color="#f0a30a", linestyle="--",
+                linewidth=1.0, zorder=5, label="ball")
     return ax
 
 

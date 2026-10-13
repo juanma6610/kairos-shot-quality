@@ -13,7 +13,8 @@ How the pairing changes, one row per event
     `double_teams` (two defenders on one attacker).
 How tight it is, one row per defender per attacker per frame
     `pressure` (NBA's Defensive Pressure Score: seven parts, 0 to 1, and the
-    pairing that maximises the defence's total).
+    pairing that maximises the defence's total) and `reach_times` (seconds each
+    defender needs to reach each attacker, after Bekkers' Pressing Intensity).
 How attackers bend the defence, one row per player per frame
     `displacement` (how far each defender stands from where the model expects them),
     `help_defense` (a defender off their man toward the ball, the rim or another
@@ -31,7 +32,7 @@ import polars as pl
 from scipy.optimize import linear_sum_assignment
 
 from acbkit.court import COURT_ZONES, FIBA, distance, distance_to_hoop, in_paint
-from acbkit.models.kinematics import COD_MIN_SPEED, oriented_velocity
+from acbkit.models.kinematics import COD_MIN_SPEED, oriented_velocity, time_to_reach
 from acbkit.models.model import (
     Model,
     ModelError,
@@ -326,6 +327,34 @@ class Matchups(Model):
         _, best = best_pairing(-score)                                     # frame x def -> att
         matched = (np.arange(5) == best[:, :, None]).ravel()
         return p.with_columns(matched=pl.Series(matched)).lazy()
+
+    def reach_times(self) -> pl.LazyFrame:
+        """How long each defender needs to reach each attacker, in seconds.
+
+        One row per defender per attacker per frame, 25 a frame: `timeToReach`
+        by `kinematics.time_to_reach` — the defender coasts on their velocity for
+        `REACTION_TIME`, then runs at `TOP_SPEED` to where the attacker is now.
+        Bekkers' (2024) time to intercept, with constants measured on these
+        players, and no probability: its sigmoid would need a constant nobody
+        has measured here.
+
+        The attacker is a fixed target; their own movement is ignored.
+        `TOP_SPEED` holds to about 2 s, so long times are
+        rough. In-play frames only, as `pressure`. Needs velocity: pad windows
+        by `K_VELOCITY` frames, or a single frame gets velocity 0.
+        """
+        self._cols_required("inPlay", method="reach_times")
+        keys = self._frame_keys()
+        frames = oriented_velocity(self.frames.filter("inPlay"), keys)
+        attack = pl.col("teamId") == pl.col("offTeamId")
+        attackers = frames.filter(attack).select(*keys, attackerId="playerId", ax="x", ay="y")
+        return (frames.filter(~attack)
+                .select(*keys, "teamId", "offTeamId", "x", "y", "vx", "vy", defenderId="playerId")
+                .join(attackers, on=keys)
+                .select(*keys, "defenderId", "attackerId", "teamId", "offTeamId",
+                        timeToReach=time_to_reach(pl.col("x"), pl.col("y"), pl.col("vx"),
+                                                  pl.col("vy"), pl.col("ax"), pl.col("ay")))
+                .sort(*keys, "defenderId", "attackerId"))
 
     # ------------------------------------------ how attackers bend the defence
 

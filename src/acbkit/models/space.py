@@ -6,7 +6,7 @@ tidy `LazyFrame`:
 Team shape, one row per frame per team
     `centroid`, `spread`, `convex_hull`, `length_width`.
 Where each player is, one row per player per frame
-    `player_zones`
+    `player_zones`, `centroid_distance`
     and `zone_occupancy` (time and visits per zone, in play only).
 Who is near whom
     `nearest`, one row per player per frame: nearest opponent and teammate.
@@ -94,6 +94,18 @@ class Space(Model):
                 .drop("x", "y"))
 
     # -------------------------------------------------- where each player is
+
+    def centroid_distance(self) -> pl.LazyFrame:
+        """Each player's distance from their own team's centroid, in feet: one
+        row per player per frame. `spread` is its mean over the team; this says
+        who is stretching the shape, or who has sagged off it."""
+        team = [*self._frame_keys(), "teamId"]
+        return (self.frames
+                .select(*team, "playerId", "offTeamId",
+                        centroidDistance=distance(pl.col("x"), pl.col("y"),
+                                                  pl.col("x").mean().over(team),
+                                                  pl.col("y").mean().over(team)))
+                .sort(*team, "playerId"))
 
     def player_zones(self) -> pl.LazyFrame:
         """The court zone each player stands in: one row per player per frame.

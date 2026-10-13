@@ -17,7 +17,7 @@ __all__ = ["AGGREGATES", "CACHE_VERSION", "Cache", "CacheError",
            "source", "source_candidates"]
 
 #: Bump when the Parquet schema or its meaning changes; older caches are refused.
-CACHE_VERSION = 10
+CACHE_VERSION = 11
 
 #: The season roll-ups SkillCorner ships, one file each.
 AGGREGATES = ("shots", "drives", "picks")

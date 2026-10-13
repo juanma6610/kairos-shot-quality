@@ -5,7 +5,7 @@ where a test runs on fixtures in CI. Returns a report so `fetch` can raise on it
 and a test can assert on it.
 
 `check_source` inspects the raw checkout before `convert`; `check_cache` inspects
-what `convert` wrote, before anything reads it.
+what `convert` wrote, against `acbkit.schema`, before anything reads it.
 """
 
 from __future__ import annotations
@@ -17,24 +17,13 @@ from pathlib import Path
 
 import polars as pl
 
-from acbkit.load import Tracked
+from acbkit import schema
 from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, Source
-from acbkit.teamstats import box_score
 
 __all__ = ["CacheReport", "SourceReport", "check_cache", "check_source"]
 
 _LFS_MAGIC = b"version https://git-lfs"
 _FRAME_KEYS = {"frameIdx", "gameClock", "period", "homePlayers", "awayPlayers", "ball"}
-#: Event tables the library reads back: `convert` stamps frames from the first
-#: five, `load` and `teamstats` read the rest.
-_EVENT_TABLES = ["possessions", "chances", "touches", "passes", "matchups", "shots", "free_throws",
-                 "rebounds", "turnovers", "fouls", "picks"]
-#: Columns `convert` stamps that the library relies on. Listed here, not imported:
-#: `convert` calls `check_cache`, so this module must not import it.
-_FRAME_COLUMNS = ["gameId", "period", "frameIdx", "gameClock", "inPlay", "offTeamId",
-                  "possessionId", "chanceId", "ballHandlerId", "ballState", "x", "y"]
-_PLAYER_COLUMNS = [*_FRAME_COLUMNS, "teamId", "playerId", "guardingId"]
-_BALL_COLUMNS = [*_FRAME_COLUMNS, "z"]
 
 
 @dataclass(frozen=True)
@@ -115,10 +104,12 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
     `games` limits the per-game file checks to those ids, for a cache built with
     ``convert(games=...)``; the pooled tables are always checked whole.
 
-    Reads file listings, parquet schemas and the small tables only, then checks
-    two facts that tie the tables together: each team's points from `shots` and
-    `free_throws` equal the final score in `games`, and in every game-half the
-    two teams carry opposite orientation signs.
+    Reads file listings, parquet schemas and the small tables only: every table
+    must carry the columns the library reads, with the types `convert` writes.
+    Then it checks facts that tie the data together: five players a side on every
+    frame of the first game present, each team's points from `shots` and `free_throws`
+    equal the final score in `games`, and in every game-half the two teams carry
+    opposite orientation signs.
     """
     try:
         found = int(cache.version_file().read_text().strip())
@@ -140,19 +131,32 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
     ids = sorted(set(games) & set(present)) if games else sorted(present)
     problems: list[str] = []
 
-    for name, get, columns in (("tracking", cache.tracking, _PLAYER_COLUMNS),
-                               ("ball", cache.ball, _BALL_COLUMNS)):
+    for name, path, columns in (("games", cache.games(), schema.GAMES),
+                                ("rosters", cache.rosters(), schema.ROSTERS),
+                                ("players", cache.players(), schema.PLAYERS),
+                                ("orientation", cache.orientation(), schema.ORIENTATION)):
+        problems += _schema_problems(name, path, columns)
+
+    for name, get, columns in (("tracking", cache.tracking, schema.PLAYER_FRAMES),
+                               ("ball", cache.ball, schema.BALL_FRAMES)):
         if missing := [g for g in ids if not get(g).exists()]:
             problems.append(f"{name} missing for {missing}")
         for g in ids:
-            if get(g).exists() and (gone := sorted(
-                    set(columns) - set(pl.scan_parquet(get(g)).collect_schema().names()))):
-                problems.append(f"{name} {g}: columns missing {gone}")
+            if get(g).exists() and (found := _schema_problems(f"{name} {g}", get(g), columns)):
+                problems += found
                 break                                   # one game names the problem
 
-    if absent := sorted(set(_EVENT_TABLES) - set(cache.event_tables())):
+    if absent := sorted(set(schema.EVENT_TABLES) - set(cache.event_tables())):
         problems.append(f"event tables missing: {absent}")
         return CacheReport(cache.root, ids, problems)
+    events = [p for name, columns in schema.EVENTS.items()
+              for p in _schema_problems(name, cache.events(name), columns)]
+    if events or any("columns missing" in p or "expected" in p for p in problems):
+        return CacheReport(cache.root, ids, problems + events)  # the checks below read them
+
+    if (first := [g for g in ids if cache.tracking(g).exists()][:1]) and (
+            problem := _players_per_side(cache.tracking(first[0]))):
+        problems.append(problem)
 
     if problem := _scores(cache, table):
         problems.append(problem)
@@ -164,9 +168,35 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
     return CacheReport(cache.root, ids, problems)
 
 
+def _schema_problems(name: str, path: Path, columns: dict[str, pl.DataType]) -> list[str]:
+    """`columns` missing from the parquet at `path`, or of another type.
+    Reads the footer only."""
+    found = pl.scan_parquet(path).collect_schema()
+    problems = []
+    if missing := sorted(set(columns) - set(found)):
+        problems.append(f"{name}: columns missing {missing}")
+    if wrong := [f"{c} is {found[c]}, expected {t}" for c, t in columns.items()
+                 if c in found and found[c] != t]:
+        problems.append(f"{name}: {'; '.join(wrong)} — run `python -m acbkit.convert --force`")
+    return problems
+
+
+def _players_per_side(path: Path) -> str | None:
+    """None if every frame with players has `schema.PER_SIDE` a side."""
+    bad = (pl.scan_parquet(path).group_by("period", "frameIdx", "teamId").len()
+             .filter(pl.col("len") != schema.PER_SIDE).select(pl.len()).collect().item())
+    return f"{path.name}: {bad} team-frame(s) without {schema.PER_SIDE} players" if bad else None
+
+
 def _scores(cache: Cache, games: pl.DataFrame) -> str | None:
     """Points from the events against the final score, or None if all agree."""
-    box = box_score(Tracked(cache=cache)).join(games, on="gameId")
+    made = pl.col("outcome")
+    points = (pl.concat([pl.scan_parquet(cache.events("shots"))
+                           .select("gameId", "offTeamId", pts=made * (2 + pl.col("three"))),
+                         pl.scan_parquet(cache.events("free_throws"))
+                           .select("gameId", "offTeamId", pts=made.cast(pl.Int64))], how="vertical_relaxed")
+              .group_by("gameId", teamId="offTeamId").agg(pl.sum("pts")))
+    box = points.collect().join(games, on="gameId")
     final = (pl.when(pl.col("teamId") == pl.col("homeTeamId"))
                .then("homeScore").otherwise("awayScore"))
     wrong = box.filter(pl.col("pts") != final)["gameId"].unique().sort().to_list()

@@ -46,17 +46,17 @@ def box_score(games: Tracked) -> pl.DataFrame:
         `gameId`, `teamId`, `minutes`, the `COUNTS` and the same for the opponent
         (``oppPts``, ``oppFga``, ...). Box-score conventions:
 
-        - `fga` leaves out shots where the shooter was fouled and missed; an
-          and-one is an attempt (32 of the 143 fouled shots).
-        - `orb`/`drb` include team rebounds (no `rebounderId`; 80 of 768).
-        - `tov` includes team turnovers (`teamTo`, 10 of 248).
+        - `fga` leaves out shots where the shooter was fouled and missed (and ones count as attempts).
+        - `orb`/`drb` include team rebounds.
+        - `tov` includes team turnovers.
         - `minutes` is 40 plus 5 per overtime period.
     """
     shots = games.field_goal_attempts
+    possessions, turnovers = games.events("possessions"), games.events("turnovers")
     made = pl.col("outcome")
     three = pl.col("three")
     parts = [
-        _count(games.events("possessions"), "offTeamId", poss=pl.len()),
+        _count(possessions, "offTeamId", poss=pl.len()),
         _count(shots, "offTeamId",
                fgm=made.sum(), fga=pl.len(),
                fg3m=(made & three).sum(), fg3a=three.sum(),
@@ -64,8 +64,8 @@ def box_score(games: Tracked) -> pl.DataFrame:
         _count(games.events("free_throws"), "offTeamId", ftm=made.sum(), fta=pl.len()),
         _count(games.events("rebounds"), "teamId",
                orb=(~pl.col("defensive")).sum(), drb=pl.col("defensive").sum()),
-        _count(games.events("turnovers"), "offTeamId", tov=pl.len()),
-        _count(games.events("turnovers"), "defTeamId", stl=pl.col("stealerId").is_not_null().sum()),
+        _count(turnovers, "offTeamId", tov=pl.len()),
+        _count(turnovers, "defTeamId", stl=pl.col("stealerId").is_not_null().sum()),
         _count(games.shots, "defTeamId", blk=pl.col("blocked").sum()),
         _count(games.events("fouls"), "foulerTeamId", pf=pl.len()),
     ]
@@ -73,7 +73,7 @@ def box_score(games: Tracked) -> pl.DataFrame:
     box = parts[0]
     for part in parts[1:]:
         box = box.join(part, on=["gameId", "teamId"], how="left")
-    periods = games.events("possessions").group_by("gameId").agg(periods=pl.max("period"))
+    periods = possessions.group_by("gameId").agg(periods=pl.max("period"))
     box = (box.join(periods, on="gameId")
               .with_columns(pl.exclude("gameId", "teamId", "poss", "periods").fill_null(0),
                             minutes=REGULATION_PERIODS * PERIOD_MINUTES

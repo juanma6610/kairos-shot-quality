@@ -6,8 +6,10 @@ import pytest
 
 from acbkit.court import COURT_ZONES, FIBA
 from acbkit.models import matchups
+from acbkit.models.kinematics import REACTION_TIME, TOP_SPEED
 from acbkit.models.matchups import GUARD_WEIGHTS, Matchups
 from acbkit.models.model import ModelError
+from acbkit.window import FPS
 
 #: Five attackers spread over the attacking half, and the ball at the top.
 ATTACKERS = [(-25.0, 20.0), (-25.0, -20.0), (-15.0, 0.0), (-38.0, 12.0), (-38.0, -12.0)]
@@ -437,3 +439,44 @@ def test_gravity_is_measured_against_expected_pressure(monkeypatch):
 def test_gravity_needs_the_ball():
     with pytest.raises(ModelError, match="ballX"):
         Matchups(drawing([MAN_TO_MAN]).drop("ballX")).gravity()
+
+
+# ------------------------------------------------------------- reach times
+
+def reach(defender_vx: float = 0.0, *, frames_: int = 9, in_play: bool = True) -> pl.LazyFrame:
+    """One attacker at the origin, one defender 10 ft away along x moving at
+    `defender_vx`; the other eight players far apart. Several frames so velocity
+    exists in the middle one."""
+    rows = []
+    for i in range(frames_):
+        players = ([(100, 10, 0.0, 0.0)] + [(101 + k, 10, -40.0, 10.0 * k) for k in range(4)]
+                   + [(200, 20, 10.0 + defender_vx * i / FPS, 0.0)]
+                   + [(201 + k, 20, -40.0, 10.0 * k + 1) for k in range(4)])
+        for pid, team, x, y in players:
+            rows.append({"gameId": 1, "period": 1, "frameIdx": i, "playerId": pid,
+                         "teamId": team, "offTeamId": 10, "sign": 1, "x": x, "y": y,
+                         "guardingId": None, "inPlay": in_play})
+    return pl.DataFrame(rows, schema_overrides={"guardingId": pl.Int64}).lazy()
+
+
+def middle_reach(frames_: pl.LazyFrame) -> float:
+    out = Matchups(frames_).reach_times().collect()
+    return out.filter((pl.col("frameIdx") == 4) & (pl.col("defenderId") == 200)
+                      & (pl.col("attackerId") == 100))["timeToReach"].item()
+
+
+def test_reach_time_from_rest_is_reaction_plus_the_run():
+    assert middle_reach(reach()) == pytest.approx(REACTION_TIME + 10.0 / TOP_SPEED)
+
+
+def test_running_toward_the_attacker_is_quicker_than_away():
+    assert middle_reach(reach(-10.0)) < middle_reach(reach()) < middle_reach(reach(10.0))
+
+
+def test_reach_times_are_25_a_frame():
+    out = Matchups(reach()).reach_times().collect()
+    assert out.group_by("frameIdx").len()["len"].to_list() == [25] * 9
+
+
+def test_reach_times_skip_clock_stopped_frames():
+    assert Matchups(reach(in_play=False)).reach_times().collect().height == 0

@@ -63,3 +63,31 @@ def test_convert_raises_and_unstamps_a_cache_that_fails(mini, tmp_path):
     with pytest.raises(CacheError, match="final score"):
         convert(Source(tmp_path / "src"), cache)
     assert not cache.version_file().exists()
+
+
+def test_a_column_of_the_wrong_type_is_named(cache):
+    path = cache.tracking(GAME_IDS[0])
+    pl.read_parquet(path).with_columns(pl.col("x").cast(pl.Float64)).write_parquet(path)
+    (problem,) = check_cache(cache).problems
+    assert "x is Float64, expected Float32" in problem and "--force" in problem
+
+
+def test_a_missing_stamped_column_is_named(cache):
+    path = cache.tracking(GAME_IDS[0])
+    pl.read_parquet(path).drop("guardingId").write_parquet(path)
+    assert check_cache(cache).problems == [f"tracking {GAME_IDS[0]}: columns missing ['guardingId']"]
+
+
+def test_an_event_column_of_the_wrong_type_is_named(cache):
+    path = cache.events("shots")
+    pl.read_parquet(path).with_columns(pl.col("outcome").cast(pl.Int8)).write_parquet(path)
+    (problem,) = check_cache(cache).problems
+    assert problem.startswith("shots: outcome is Int8, expected Boolean")
+
+
+def test_a_frame_without_five_a_side_is_reported(cache):
+    path = cache.tracking(GAME_IDS[0])
+    t = pl.read_parquet(path)
+    t.filter(pl.int_range(pl.len()) != 0).write_parquet(path)         # drop one player-row
+    (problem,) = check_cache(cache).problems
+    assert "1 team-frame(s) without 5 players" in problem

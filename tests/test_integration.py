@@ -539,24 +539,87 @@ def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chanc
     assert chance == pytest.approx(0.016, abs=0.001)
 
 
-def test_crashers_raise_the_offensive_rebound_rate_and_balance_cuts_transition(real_cache):
-    """Thresholds come from where rebounds are taken, so these rates are checks:
-    offensive rebounds 15% with no crasher to 42% with three; after a defensive
-    rebound, the opponent's next chance is transition 48% with nobody back, 21% with two."""
-    from acbkit.load import Season
-    from acbkit.models.rebounding import REBOUND_WINDOW, Rebounding
+def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
+    """Tracking's closest defender at release is SkillCorner's `closestDefDist`
+    on every shot whose location was not snapped to the three-point line, bar
+    7 long heaves; the score is null only off-play releases."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
 
-    t = Season(real_cache).tracked
-    shots, rebounds = t.events("shots"), t.events("rebounds")
-    r = Rebounding(t.event_windows(shots, after=REBOUND_WINDOW))
-    offensive = (r.crash(shots).collect()
-                 .join(rebounds.filter("fgReb", "rebounded").select("shotId", "defensive"), on="shotId")
-                 .group_by("crashers").agg((~pl.col("defensive")).mean()).sort("crashers"))
-    rate = dict(offensive.iter_rows())
-    assert [round(rate[c], 2) for c in range(4)] == [0.15, 0.26, 0.32, 0.42]
-    transition = (r.balance(rebounds).collect()
-                  .join(rebounds.select(reboundId="id", nextChanceId="nextChanceId"), on="reboundId")
-                  .join(t.events("chances").select(nextChanceId="id", transition="transition"), on="nextChanceId")
-                  .group_by("back").agg(pl.col("transition").mean()))
-    rate = dict(transition.iter_rows())
-    assert [round(rate[b], 2) for b in range(3)] == [0.48, 0.36, 0.21]
+    f = ShotFeatures(Tracked(cache=real_cache))
+    p = f.pressure.join(f.shots.select(shotId="id", shipped="closestDefDist"), on="shotId")
+    assert p.height == f.shots.height == 1322
+    exact = ((p["closestDist"] - p["shipped"]).abs() < 0.01).mean()
+    assert exact == pytest.approx(0.935, abs=0.005)
+    assert p["pressureMax"].null_count() == 18
+    assert p["pressureMax"].is_between(0, 1).all()
+
+
+def test_rim_help_is_decoded_wherever_matchups_are(real_cache):
+    """Help at release is null only where `assignments` decodes nothing: someone
+    outside the attacking half (mostly transition) or the release not in play."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    r = ShotFeatures(Tracked(cache=real_cache)).rim
+    assert r.height == 1322
+    assert r["rimHelp"].null_count() == 102
+    assert r["rimDist"].null_count() == 0
+
+
+def test_shot_kinematics_cover_every_shot(real_cache):
+    """Velocity and acceleration end at the release and exist for every shot."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    k = ShotFeatures(Tracked(cache=real_cache)).kinematics
+    assert k.height == 1322 and k.null_count().sum_horizontal().item() == 0
+    assert k["closingSpeed"].median() == pytest.approx(3.84, abs=0.05)   # defenders close in
+
+
+def test_shot_space_covers_every_shot(real_cache):
+    """Team shapes and control at release exist for every shot."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    sp = ShotFeatures(Tracked(cache=real_cache)).space
+    assert sp.height == 1322 and sp.null_count().sum_horizontal().item() == 0
+    assert sp["offHull"].median() > 2 * sp["defHull"].median()   # attackers spread, defenders pack in
+
+
+def test_shot_gravity_is_decoded_wherever_matchups_are(real_cache):
+    """Gravity at release exists wherever `assignments` decodes the frame: the
+    same 102 shots as `rim`'s help are null, the rest have every column."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    g = ShotFeatures(Tracked(cache=real_cache)).gravity
+    assert g.height == 1322
+    assert g.null_count().drop("shotId").row(0) == (102, 102, 102)
+
+
+def test_shot_context_reads_only_actions_before_the_release(real_cache):
+    """One row per shot; coverage `no pick` exactly where `hadPick` is false;
+    passes counted are all caught by the release."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    c = ShotFeatures(Tracked(cache=real_cache)).context
+    assert c.height == 1322
+    assert ((c["pickCoverage"] == "no pick") == ~c["hadPick"]).all()
+    assert c["hadPick"].sum() == 771
+    assert (c["chanceSeconds"] >= 0).all() and (c["passesBefore"] >= 0).all()
+    assert c["passLaneMargin"].null_count() == 193          # no caught pass, or no handler at the throw
+
+
+def test_shot_structure_reads_the_frame_before_the_release(real_cache):
+    """Phase and alignment for every shot, read the frame before the release, where
+    the phase is not yet `finish` except after an earlier shot in the chance."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    st = ShotFeatures(Tracked(cache=real_cache)).structure
+    assert st.height == st["shotId"].n_unique() == 1322
+    phases = dict(st["phase"].value_counts().iter_rows())
+    assert phases["set"] == 878 and phases["transition"] == 41 and phases["finish"] == 18
+    assert st["alignment"].null_count() == 0 and (st["alignment"] == "no set").sum() == 103

@@ -33,6 +33,13 @@ def test_spread_is_the_mean_distance_to_the_centroid():
     assert s["spread"].item() == pytest.approx(4 * math.sqrt(50) / 5)
 
 
+def test_centroid_distance_is_per_player_and_averages_to_spread():
+    space = Space(frame(SQUARE).lazy())
+    d = space.centroid_distance().collect()
+    assert d["centroidDistance"].to_list() == pytest.approx([math.sqrt(50)] * 4 + [0.0])
+    assert d["centroidDistance"].mean() == pytest.approx(space.spread().collect()["spread"].item())
+
+
 def test_each_team_gets_its_own_row_and_the_attacking_team():
     both = pl.concat([frame(SQUARE, team=10, off_team=10),
                       frame([(x + 20, y) for x, y in SQUARE], team=20, off_team=10)])

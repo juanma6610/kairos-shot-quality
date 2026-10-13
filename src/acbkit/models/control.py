@@ -111,7 +111,7 @@ class Control(Model):
         return self._voronoi(-FIBA.x_limit, 0.0, -FIBA.y_limit, FIBA.y_limit)
 
     def _voronoi(self, x0: float, x1: float, y0: float, y1: float) -> pl.LazyFrame:
-        cell = pl.Struct({"playerId": pl.Int64, "teamId": pl.Int64, "voronoiArea": pl.Float64,
+        cell = pl.Struct({"playerId": pl.Int32, "teamId": pl.Int32, "voronoiArea": pl.Float64,
                           "cellX": pl.List(pl.Float64), "cellY": pl.List(pl.Float64)})
         return self._per_frame(self.frames, ["playerId", "teamId", "x", "y"],
                                lambda f: _voronoi_cells(f, x0, x1, y0, y1), cell)
@@ -125,7 +125,7 @@ class Control(Model):
 
         On a `GRID_STEP` grid: about 25 ms per frame plus velocity. Slice first.
         """
-        region = pl.Struct({"playerId": pl.Int64, "teamId": pl.Int64, "regionArea": pl.Float64})
+        region = pl.Struct({"playerId": pl.Int32, "teamId": pl.Int32, "regionArea": pl.Float64})
         return self._per_frame(oriented_velocity(self.frames, self._frame_keys()),
                                ["playerId", "teamId", "x", "y", "vx", "vy"], _dominant_regions, region)
 
@@ -150,7 +150,7 @@ class Control(Model):
                      "pAttack": _p_attack(f, _GRID, scale).tolist()}]
         return (self._per_frame(oriented_velocity(self.frames, self._frame_keys()), ["teamId", "x", "y", "vx", "vy"],
                                 kernel, cell, by=())
-                .explode("gridX", "gridY", "pAttack"))
+                .explode("gridX", "gridY", "pAttack", empty_as_null=False))
 
     def court_control(self) -> pl.LazyFrame:
         """How much of the court each team controls: `control_surface` summed.
@@ -223,7 +223,7 @@ class Control(Model):
                 .sort(lane))
 
     def _control(self, where: np.ndarray) -> pl.LazyFrame:
-        team = pl.Struct({"teamId": pl.Int64, "controlArea": pl.Float64})
+        team = pl.Struct({"teamId": pl.Int32, "controlArea": pl.Float64})
         scale = self.control_scale
         return self._per_frame(oriented_velocity(self.frames, self._frame_keys()), ["teamId", "x", "y", "vx", "vy"],
                                lambda f: _control_areas(f, where, scale), team, by=("teamId",))
@@ -245,9 +245,8 @@ class Control(Model):
                 .with_columns(out=pl.struct(*columns, "offTeamId")
                               .map_elements(kernel, return_dtype=pl.List(dtype)))
                 .drop(*columns)
-                .explode("out")
+                .explode("out", empty_as_null=False)
                 .unnest("out")
-                .with_columns(pl.col(c).cast(pl.Int32) for c in by)
                 .sort(*keys, *by))
 
 def _voronoi_cells(frame: dict, x0: float, x1: float, y0: float, y1: float) -> list[dict]:

@@ -6,7 +6,16 @@ import pytest
 from mplbasketball.court_params import _get_court_params_in_desired_units
 
 from acbkit.court import FIBA
-from acbkit.viz import centroid, control, court, hull, shot_chart, snapshot, voronoi
+from acbkit.viz import (
+    centroid,
+    control,
+    court,
+    hull,
+    shot_chart,
+    snapshot,
+    trajectories,
+    voronoi,
+)
 
 matplotlib.use("Agg")          # headless: never open a window in CI
 
@@ -122,3 +131,21 @@ def test_control_draws_one_image_over_the_whole_court():
     assert image.get_array().shape == (2, 3)
     assert image.get_array()[0, 2] == 1.0                 # y = -20, x = 40: attack
     assert image.get_extent() == [-60.0, 60.0, -40.0, 40.0]
+
+
+def test_trajectories_draw_one_path_per_player_and_the_ball():
+    from matplotlib.colors import to_hex
+    frames = pl.DataFrame({
+        "period": [1] * 4, "frameIdx": [2, 1, 2, 1],
+        "playerId": [1, 1, 2, 2], "teamId": [10, 10, 20, 20], "offTeamId": [10] * 4,
+        "x": [-30.0, -28.0, -35.0, -34.0], "y": [0.0, 1.0, 2.0, 3.0],
+        "ballX": [-29.0, -27.0, -29.0, -27.0], "ballY": [0.0, 1.0, 0.0, 1.0],
+    })
+    ax = court()
+    before = len(ax.lines)
+    trajectories(frames, ax=ax)
+    players, ball = ax.lines[before:before + 2], ax.lines[before + 2]
+    assert [to_hex(line.get_color()) for line in players] == ["#d62728", "#1f77b4"]
+    assert list(players[0].get_xdata()) == [-28.0, -30.0]       # in frame order
+    assert list(ball.get_xdata()) == [-27.0, -29.0]
+    assert _points(ax) == 2                                       # one end dot per player

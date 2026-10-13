@@ -17,8 +17,8 @@ from acbkit.paths import AGGREGATES, Cache, DataNotFoundError, Source
 from acbkit.paths import source as locate_source
 
 HOME_TEAM, AWAY_TEAM = 1, 2
-HOME_PLAYERS = {101: "9", 102: "7"}
-AWAY_PLAYERS = {201: "4", 202: "11"}
+HOME_PLAYERS = {101: "9", 102: "7", 103: "5", 104: "12", 105: "21"}
+AWAY_PLAYERS = {201: "4", 202: "11", 203: "6", 204: "8", 205: "33"}
 GAME_IDS = (900001, 900002)
 PERIODS = (1, 2)
 LIVE_FRAMES = 8
@@ -88,6 +88,10 @@ def _events(game_id: int) -> dict:
                 "distance": 5.0, "shotType": "layup", "contested": False,
                 "closestDefId": 201 if team == HOME_TEAM else 101,
                 "closestDefDist": 3.0,
+                # `blocked` first, so `ShotFeatures.contest` has one to fold.
+                "contestLevel": ("blocked", "open", "plus", "average")[n],
+                "complexShotType": "layup", "catchAndShoot": False, "createdFromPaint": True,
+                "releaseTime": 0.4, "dribblesBefore": 1,
             })
             picks.append({                      # instantaneous: `frame`, no start/end
                 "id": f"pick-{game_id}-{period}-{n}", "gameId": game_id,
@@ -151,7 +155,8 @@ def _events(game_id: int) -> dict:
          "season": "2025-2026", "period": period,
          "possessionId": f"possession-{game_id}-{period}-{i}",
          "startFrame": start, "endFrame": end,
-         "offTeamId": team, "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM}
+         "offTeamId": team, "defTeamId": AWAY_TEAM if team == HOME_TEAM else HOME_TEAM,
+         "transition": i == 1}
         for period in PERIODS
         for i, (start, end, team) in enumerate(((1, 4, HOME_TEAM), (5, 7, AWAY_TEAM)))
     ]

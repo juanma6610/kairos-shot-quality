@@ -7,8 +7,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from acbkit.convert import BALL_STATES, _stale, convert
+from acbkit.convert import _stale, convert
 from acbkit.paths import CACHE_VERSION, Cache, Source
+from acbkit.schema import BALL_STATES
 from tests.conftest import (
     AWAY_PLAYERS,
     DEAD_FRAMES,
@@ -384,3 +385,18 @@ def test_a_matchup_past_its_possession_is_blanked_and_attackers_have_none(mini_c
     """201's span runs to frame 4, where its team attacks: blank, not 101."""
     assert _guarding(mini_cache, 101) == [None, None, None, None, 201, 201, 201, None]
     assert set(_guarding(mini_cache, 102)) == {None}
+
+
+def test_every_key_has_one_type_across_the_cache(mini_cache):
+    """Ids, `gameId` and `period` are stored as tracking stores them, so a join
+    between any two tables never widens its keys."""
+    tables = [*(mini_cache.events(t) for t in mini_cache.event_tables()),
+              mini_cache.games(), mini_cache.rosters(), mini_cache.players(),
+              mini_cache.orientation(), mini_cache.tracking(GAME_IDS[0]), mini_cache.ball(GAME_IDS[0])]
+    found: dict[str, set] = {}
+    for path in tables:
+        for column, dtype in pl.read_parquet_schema(path).items():
+            if column == "period" or (column.endswith("Id") and dtype.is_integer()):
+                found.setdefault(column, set()).add(dtype)
+    assert found["gameId"] == {pl.Int32} and found["period"] == {pl.Int8}
+    assert {c: t for c, t in found.items() if t != {pl.Int32} and c != "period"} == {}

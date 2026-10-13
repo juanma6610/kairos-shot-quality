@@ -8,6 +8,7 @@ import polars as pl
 
 from acbkit.orientation import build_orientation
 from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, CacheError, Source
+from acbkit.schema import BALL_STATES
 from acbkit.validate import check_cache
 from acbkit.window import stamp_spans
 
@@ -24,8 +25,6 @@ FRAME_COLUMNS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "g
           "inPlay", "offTeamId", "possessionId", "chanceId", "ballHandlerId", "ballDefenderId",
           "ballState"]
 
-#: What the ball is doing on a frame, stamped as `ballState`.
-BALL_STATES = ("held", "pass", "shot", "loose")
 
 def convert(source: Source, cache: Cache, *, games=None, force=False, verify=True) -> None:
     """Converts data into parquet schema, you can pass specific games to convert
@@ -88,7 +87,7 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
         live.unpivot(index=FRAME_COLUMNS, on=["homePlayers", "awayPlayers"],
                      variable_name="side", value_name="p")
             .with_columns(side=pl.col("side").replace_strict({"homePlayers": "home", "awayPlayers": "away"}, return_dtype=pl.Categorical))
-            .explode("p")
+            .explode("p", empty_as_null=False)
             .unnest("p")
             .select(
                 **frame,
@@ -253,7 +252,7 @@ def _convert_events(source: Source, cache: Cache, ids:list[int])-> None:
             if rows:   # some games have no posts/timeouts 
                 tables[name].append(pl.DataFrame(rows, infer_schema_length=None, strict=False))
     for name, frames in tables.items():           # one file per table
-        df = _normalise_frames(pl.concat(frames, how="diagonal_relaxed"))
+        df = _typed_keys(_normalise_frames(pl.concat(frames, how="diagonal_relaxed")))
         df.write_parquet(cache.events(name), compression="zstd", statistics=True)
 
 
@@ -272,6 +271,16 @@ def _normalise_frames(df: pl.DataFrame) -> pl.DataFrame:
     if "startFrame" not in df.columns:
         return df
     return df.with_columns(pl.col("startFrame", "endFrame").cast(pl.Int32))
+
+
+def _typed_keys[F: (pl.DataFrame, pl.LazyFrame)](df: F) -> F:
+    """One type per key across the cache, as tracking stores them, so joins never
+    widen: every integer `…Id` (`gameId` included) Int32, `period` Int8. Ids top
+    out at 191,313; the strict cast raises rather than wrap if one ever won't fit."""
+    schema = df.collect_schema()
+    ids = [c for c, t in schema.items() if c.endswith("Id") and t.is_integer()]
+    return df.with_columns(*(pl.col(c).cast(pl.Int32) for c in ids),
+                           *([pl.col("period").cast(pl.Int8)] if "period" in schema else []))
 
 
 def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
@@ -300,7 +309,7 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
                .unpivot(index="gameId", on=["homeTeam", "awayTeam"],
                         variable_name="side", value_name="team")
                .with_columns(side=pl.col("side").str.replace("Team", ""))
-               .unnest("team").explode("players").unnest("players")
+               .unnest("team").explode("players", empty_as_null=False).unnest("players")
                .select(
                    gameId=pl.col("gameId"),
                    side=pl.col("side"),
@@ -339,9 +348,9 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
                 )
             )
     
-    games.write_parquet(cache.games(), compression="zstd")
-    rosters.sink_parquet(cache.rosters(), compression="zstd")
-    players.sink_parquet(cache.players(), compression="zstd")
+    _typed_keys(games).write_parquet(cache.games(), compression="zstd")
+    _typed_keys(rosters).sink_parquet(cache.rosters(), compression="zstd")
+    _typed_keys(players).sink_parquet(cache.players(), compression="zstd")
 
 def _convert_aggregates(source: Source, cache: Cache, *, force: bool = False) -> None:
     """Write the season aggregates (shots, drives, picks) as separate Parquet files.

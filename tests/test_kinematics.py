@@ -455,6 +455,52 @@ def test_rates_count_play_only():
     assert dead["distancePerMin"] < dead["distance"] / dead["playingMinutes"]
 
 
+def test_steady_running_costs_3_6_j_per_kg_per_metre():
+    """Flat, constant speed: equivalent slope 0, so power is 3.6 J/kg/m times m/s."""
+    k = Kinematics(track(line(80)).lazy())
+    power = k.acceleration().collect()["metabolicPower"].drop_nulls()
+    assert power.len() > 0
+    assert power.to_list() == pytest.approx([3.6 * 12.5 / FT_PER_M] * power.len())
+    s = k.workload_summary().collect()
+    assert s["metabolicPowerMean"].item() == pytest.approx(3.6 * 12.5 / FT_PER_M)
+    assert s["metabolicEnergy"].item() == pytest.approx(power.sum() / FPS)
+
+
+def _minetti(es: float) -> float:
+    cost = 155.4 * es**5 - 30.4 * es**4 - 43.3 * es**3 + 46.3 * es**2 + 19.5 * es + 3.6
+    return cost * (es**2 + 1) ** 0.5
+
+
+def test_speeding_up_costs_the_equivalent_uphill_slope():
+    """Constant 10 ft/s^2: equivalent slope 10 / g at every frame, speed a * t."""
+    from acbkit.models.kinematics import G
+
+    out = (
+        Kinematics(track(parabola(a=10.0)).lazy())
+        .acceleration()
+        .collect()
+        .drop_nulls("metabolicPower")
+    )
+    expected = [_minetti(10.0 / G) * 10.0 * f / FPS / FT_PER_M for f in out["frameIdx"]]
+    assert out["metabolicPower"].to_list() == pytest.approx(expected)
+
+
+def test_the_equivalent_slope_is_clipped_to_minettis_range():
+    from acbkit.models.kinematics import MAX_EQUIVALENT_SLOPE
+
+    out = (
+        Kinematics(track(parabola(a=40.0)).lazy())
+        .acceleration()
+        .collect()
+        .drop_nulls("metabolicPower")
+    )
+    expected = [
+        _minetti(MAX_EQUIVALENT_SLOPE) * 40.0 * f / FPS / FT_PER_M
+        for f in out["frameIdx"]
+    ]
+    assert out["metabolicPower"].to_list() == pytest.approx(expected)
+
+
 def test_summary_needs_in_play():
     from acbkit.models.model import ModelError
 

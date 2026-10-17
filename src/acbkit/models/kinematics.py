@@ -1,6 +1,6 @@
 """Player kinematics: distance covered, velocity and acceleration
 Acceleration/deceleration efforts, change of directions, individualized
-speed zones, playerLoad2D and per-minute rates.
+speed zones, playerLoad2D, metabolic power and per-minute rates.
 References
 ----------
    [1] Rojas-Valverde, D., Gómez-Carmona, C., Rico-González, M., &
@@ -12,6 +12,14 @@ References
    MinimaxX accelerometers for measuring physical activity in Australian
    football. *International Journal of Sports Physiology and Performance*,
    6(3), 311-321. https://doi.org/10.1123/ijspp.6.3.311
+   [3] Osgnach, C., Poser, S., Bernardini, R., Rinaldo, R., & di Prampero,
+   P. E. (2010). Energy cost and metabolic power in elite soccer: a new match
+   analysis approach. *Medicine & Science in Sports & Exercise*, 42(1),
+   170-178. https://doi.org/10.1249/MSS.0b013e3181ae5cfd
+   [4] Minetti, A. E., Moia, C., Roi, G. S., Susta, D., & Ferretti, G. (2002).
+   Energy cost of walking and running at extreme uphill and downhill slopes.
+   *Journal of Applied Physiology*, 93(3), 1039-1046.
+   https://doi.org/10.1152/japplphysiol.01177.2001
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ __all__ = [
     "EFFORT_THRESHOLD",
     "K_ACCELERATION",
     "K_VELOCITY",
+    "MAX_EQUIVALENT_SLOPE",
     "MAX_PRED_ERROR",
     "PEAK_FRAMES",
     "PROFILE_MIN_FRAMES",
@@ -87,6 +96,13 @@ PROFILE_MIN_QUARTERS = 3
 
 #: Standard gravity in ft/s^2: PlayerLoad counts acceleration in g.
 G = 32.174
+
+# Metabolic power (di Prampero's equivalent slope, Osgnach et al. [3]_): speeding up
+# costs what running uphill at slope dSpeed / g costs, read off Minetti's
+# polynomial [4]_. A convention, not a measurement.
+#: Largest |equivalent slope|: the range Minetti measured (-0.45 to +0.45). Beyond
+#: it the polynomial is an extrapolation, so the slope is clipped.
+MAX_EQUIVALENT_SLOPE = 0.45
 
 # Reach: how long a player needs to get somewhere. Measured by
 # `scripts/sweep_reach.py`: the model must explain where players really went.
@@ -225,6 +241,16 @@ class Kinematics(Model):
         left, negative turning right, null when standing still. Use it for changes
         of direction. The two split `accel`: accel^2 = dSpeed^2 + aPerp^2, up to
         smoothing.
+
+        `metabolicPower` is in W/kg, after Osgnach et al. [3]_: speed in m/s times
+        the energy cost of running at the equivalent slope `dSpeed / g`, clipped to
+        `MAX_EQUIVALENT_SLOPE`. Flat running costs 3.6 J/kg/m; there is no terrain
+        factor (Osgnach's 1.29 is for grass). It models running only: standing is
+        0, walking is overestimated, and turning is free, since only `dSpeed`
+        enters. It was built for forward running in soccer, not basketball: jumps
+        and lateral shuffles cost nothing here, since tracking has no vertical axis
+        and the model sees only a slow sideways move. Read it as a proxy for load,
+        not an energy measurement.
         """
         return (
             self.velocity()
@@ -238,6 +264,9 @@ class Kinematics(Model):
                 aPerp=pl.when(pl.col("trackedSpeed") > 0).then(
                     (pl.col("vx") * pl.col("ay") - pl.col("vy") * pl.col("ax"))
                     / pl.col("trackedSpeed")
+                ),
+                metabolicPower=_metabolic_power(
+                    pl.col("trackedSpeed"), pl.col("dSpeed")
                 ),
             )
         )
@@ -360,6 +389,10 @@ class Kinematics(Model):
         comparable — it ranks players within this dataset, and it moves with
         `k_acceleration` more than any other metric here.
 
+        `metabolicEnergy` is `metabolicPower` summed over time, in J/kg;
+        `metabolicPowerMean` is its mean in play, in W/kg, over observed playing
+        minutes.
+
         Raises
         ------
         ModelError
@@ -374,7 +407,9 @@ class Kinematics(Model):
         out = (
             self.acceleration()
             .with_columns(
-                _step=_step("x", "y"), _load=_step("ax", "ay") * (1.0 / (G * 100.0))
+                _step=_step("x", "y"),
+                _load=_step("ax", "ay") * (1.0 / (G * 100.0)),
+                _energy=pl.col("metabolicPower") / FPS,
             )
             .group_by(keys)
             .agg(
@@ -384,8 +419,10 @@ class Kinematics(Model):
                 / frames_per_minute,
                 distance=step.sum(),
                 playerLoad2D=load.sum(),
+                metabolicEnergy=pl.col("_energy").sum(),
                 _playDistance=step.filter(play).sum(),
                 _playLoad=load.filter(play).sum(),
+                _playEnergy=pl.col("_energy").filter(play).sum(),
             )
         )
         efforts = {
@@ -405,6 +442,7 @@ class Kinematics(Model):
             out.with_columns(
                 distancePerMin=pl.col("_playDistance") / pl.col("playingMinutes"),
                 playerLoad2DPerMin=pl.col("_playLoad") / seen,
+                metabolicPowerMean=pl.col("_playEnergy") / (seen * 60.0),
                 **{name: pl.col(name).fill_null(0) for name in efforts},
                 **{
                     f"{name}PerMin": pl.col(f"_play_{name}").fill_null(0) / seen
@@ -414,6 +452,14 @@ class Kinematics(Model):
             .drop(pl.selectors.starts_with("_"))
             .sort(keys)
         )
+
+
+def _metabolic_power(speed: pl.Expr, d_speed: pl.Expr) -> pl.Expr:
+    """W/kg from speed (ft/s) and its rate of change (ft/s^2): Minetti's energy cost
+    at the equivalent slope, times the equivalent mass, times speed in m/s."""
+    es = (d_speed / G).clip(-MAX_EQUIVALENT_SLOPE, MAX_EQUIVALENT_SLOPE)
+    cost = 155.4 * es**5 - 30.4 * es**4 - 43.3 * es**3 + 46.3 * es**2 + 19.5 * es + 3.6
+    return cost * (es**2 + 1).sqrt() * speed / FT_PER_M
 
 
 def _norm(a: pl.Expr, b: pl.Expr) -> pl.Expr:

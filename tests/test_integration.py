@@ -288,7 +288,7 @@ def test_summary_minutes_and_load(real_cache):
     """Over the ten games: 5,531 court, 3,941 playing (10 games x 40 min x 10
     players, plus one overtime) and 3,320 observed playing player-minutes.
     Player-games with >= 10 playing minutes: median 113 m and 0.307 PlayerLoad2D
-    per playing minute."""
+    per playing minute, and 8.39 W/kg metabolic power in play (p10 7.6, p90 9.4)."""
     from acbkit.load import Season
     from acbkit.models.kinematics import Kinematics
 
@@ -301,6 +301,7 @@ def test_summary_minutes_and_load(real_cache):
         113.1, abs=0.2
     )
     assert regulars["playerLoad2DPerMin"].median() == pytest.approx(0.307, abs=0.002)
+    assert regulars["metabolicPowerMean"].median() == pytest.approx(8.39, abs=0.01)
 
 
 @pytest.mark.dataset

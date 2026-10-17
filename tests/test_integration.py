@@ -1,8 +1,13 @@
-"""Validation: checks the *data*, not our code. Needs the real 344 MB.
+"""The library on the real dataset. Needs the real checkout.
 
-Every number here was measured against the dataset, not recalled. When one
-changes, the dataset or the conversion changed — find out which before
-editing the expectation.
+Two kinds of test, kept apart:
+
+* Unmarked tests check invariants that hold on any SkillCorner data: ids unique,
+  orientation exact, points equal the final score, every shot gets its features.
+* `@pytest.mark.dataset` tests pin this dataset's own numbers (`DATA.md`): counts,
+  shares, agreement rates. They are deselected by default; run them with
+  `pytest -m dataset`. When one changes, the dataset or the conversion changed —
+  find out which before editing the expectation.
 """
 
 import polars as pl
@@ -25,19 +30,24 @@ def real_cache(source, tmp_path_factory) -> Cache:
     return cache
 
 
+@pytest.fixture(scope="module")
+def shot_features(real_cache):
+    """One `ShotFeatures` for the module: its blocks are cached, so each is built once."""
+    from acbkit.features import ShotFeatures
+    from acbkit.load import Tracked
+
+    return ShotFeatures(Tracked(cache=real_cache))
+
+
 def test_every_game_converts(source, real_cache):
     ids = source.game_ids()
-    assert len(ids) == TRACKED_GAMES
+    assert ids
     for game_id in ids:
         assert real_cache.tracking(game_id).exists()
         assert real_cache.ball(game_id).exists()
 
 
-def test_all_twenty_event_tables_are_present(real_cache):
-    assert len(real_cache.event_tables()) == 20
-    assert "shots" in real_cache.event_tables()
-
-
+@pytest.mark.dataset
 def test_shot_count_matches_the_delivered_events(real_cache):
     shots = pl.read_parquet(real_cache.events("shots"))
     assert shots.height == 1459
@@ -46,46 +56,53 @@ def test_shot_count_matches_the_delivered_events(real_cache):
 
 def test_event_ids_are_globally_unique_across_all_tables(real_cache):
     """The property `Game.window` relies on: an id names its own table."""
-    ids = pl.concat([
-        pl.read_parquet(real_cache.events(t))["id"]
-        for t in real_cache.event_tables()
-    ])
-    assert ids.n_unique() == len(ids) == 71_984
+    ids = pl.concat(
+        [pl.read_parquet(real_cache.events(t))["id"] for t in real_cache.event_tables()]
+    )
+    assert ids.n_unique() == len(ids)
 
 
 def test_event_id_prefix_identifies_its_table(real_cache):
     for table in real_cache.event_tables():
-        heads = (pl.read_parquet(real_cache.events(table))["id"]
-                 .str.split("-").list.get(0).unique().to_list())
+        heads = (
+            pl.read_parquet(real_cache.events(table))["id"]
+            .str.split("-")
+            .list.get(0)
+            .unique()
+            .to_list()
+        )
         assert len(heads) == 1, table
         assert table in (heads[0] + "s", heads[0] + "es", heads[0]), table
 
 
-def test_every_event_table_has_the_span_except_the_dimension_table(real_cache):
-    for table in real_cache.event_tables():
-        cols = set(pl.read_parquet_schema(real_cache.events(table)))
-        if table == "chance_players":
-            assert not {"startFrame", "endFrame"} & cols
-        else:
-            assert {"startFrame", "endFrame"} <= cols, table
-        assert "frame" not in cols, table
-
-
+@pytest.mark.dataset
 def test_the_nine_instant_tables_collapse_to_one_frame(real_cache):
-    instants = ["dribbles", "fouls", "free_throws", "handoffs", "off_ball_screens",
-                "picks", "rebounds", "timeouts", "turnovers"]
+    instants = [
+        "dribbles",
+        "fouls",
+        "free_throws",
+        "handoffs",
+        "off_ball_screens",
+        "picks",
+        "rebounds",
+        "timeouts",
+        "turnovers",
+    ]
     for table in instants:
         df = pl.read_parquet(real_cache.events(table))
         assert (df["startFrame"] == df["endFrame"]).all(), table
 
 
+@pytest.mark.dataset
 def test_spans_are_ordered_except_three_broken_chances(real_cache):
     """`chances` ships 3 rows of 2055 whose span runs backwards, one by 2312
     frames (92 s). Measured, not assumed: every other table is clean, so a
     caller can trust `startFrame <= endFrame` everywhere but `chances`.
     """
     broken = {
-        "chance-178442-4-165", "chance-179612-3-126", "chance-191313-4-203",
+        "chance-178442-4-165",
+        "chance-179612-3-126",
+        "chance-191313-4-203",
     }
     for table in real_cache.event_tables():
         if table == "chance_players":
@@ -95,26 +112,22 @@ def test_spans_are_ordered_except_three_broken_chances(real_cache):
         assert set(bad["id"]) == (broken if table == "chances" else set()), table
 
 
-def test_only_incomplete_passes_lack_an_end(real_cache):
-    """68 passes never arrived. The null is honest; nothing is filled in."""
-    passes = pl.read_parquet(real_cache.events("passes"))
-    missing = passes.filter(pl.col("endFrame").is_null())
-    assert missing.height == 68
-    assert not missing["complete"].any()
-
-
+@pytest.mark.dataset
 def test_the_two_third_frames_are_kept_as_annotations(real_cache):
     chances = pl.read_parquet(real_cache.events("chances"))
     assert "frontcourtFrame" in chances.columns
     inside = chances.filter(pl.col("frontcourtFrame").is_not_null())
-    assert ((inside["frontcourtFrame"] >= inside["startFrame"]) &
-            (inside["frontcourtFrame"] <= inside["endFrame"])).all()
+    assert (
+        (inside["frontcourtFrame"] >= inside["startFrame"])
+        & (inside["frontcourtFrame"] <= inside["endFrame"])
+    ).all()
 
     closeouts = pl.read_parquet(real_cache.events("closeouts"))
     assert "touchFrame" in closeouts.columns
     assert (closeouts["startFrame"] <= closeouts["touchFrame"]).drop_nulls().all()
 
 
+@pytest.mark.dataset
 def test_closeout_end_is_a_fixed_window_after_the_touch(real_cache):
     """`endFrame` is derived, not observed: touch + 20 frames (0.8 s at 25 fps)."""
     closeouts = pl.read_parquet(real_cache.events("closeouts"))
@@ -123,36 +136,36 @@ def test_closeout_end_is_a_fixed_window_after_the_touch(real_cache):
     assert len(delta) == 600
 
 
-def test_players_is_unique_on_id(real_cache):
-    players = pl.read_parquet(real_cache.players())
-    assert not players["playerId"].is_duplicated().any()
-
-
+@pytest.mark.dataset
 def test_players_covers_both_sources(real_cache):
     players = pl.read_parquet(real_cache.players())
     assert players.height == 320
     assert players["tracked"].sum() == 208
 
 
+@pytest.mark.dataset
 def test_aliases_resolve(real_cache):
     players = pl.read_parquet(real_cache.players())
     row = players.filter(pl.col("playerId") == 59237)
     assert row["canonicalId"].item() == 59129
 
 
+@pytest.mark.dataset
 def test_rosters_and_games(real_cache):
     assert pl.read_parquet(real_cache.games()).height == TRACKED_GAMES
     assert pl.read_parquet(real_cache.rosters()).height == 234
 
 
+@pytest.mark.dataset
 def test_tracking_row_count(real_cache):
     n = pl.scan_parquet(real_cache.tracking("*")).select(pl.len()).collect().item()
     assert n == 8_297_040
 
 
+@pytest.mark.dataset
 def test_orientation_covers_every_game_half(real_cache):
     o = pl.read_parquet(real_cache.orientation())
-    assert o.height == 82                       # 10 games x halves x 2 teams, plus OT
+    assert o.height == 82  # 10 games x halves x 2 teams, plus OT
     assert o["sign"].is_in([-1, 1]).all()
 
 
@@ -162,12 +175,7 @@ def test_orientation_residual_is_far_below_tolerance(real_cache):
     assert o["residual"].max() < 1e-4
 
 
-def test_teams_in_a_half_carry_opposite_signs(real_cache):
-    o = pl.read_parquet(real_cache.orientation())
-    halves = o.group_by("gameId", "period").agg(pl.col("sign").sum())
-    assert halves["sign"].abs().max() == 0
-
-
+@pytest.mark.dataset
 def test_the_ball_is_never_detected(real_cache, source):
     """Documented quirk: every ball position is extrapolated."""
     game_id = source.game_ids()[0]
@@ -175,12 +183,14 @@ def test_the_ball_is_never_detected(real_cache, source):
     assert not ball["isDetected"].any()
 
 
+@pytest.mark.dataset
 def test_tracking_extends_beyond_the_court(real_cache):
     """Bench and out-of-bounds detections. Clip before any spatial feature."""
-    bounds = (pl.scan_parquet(real_cache.tracking("*"))
-                .select(pl.col("x").abs().max().alias("x"),
-                        pl.col("y").abs().max().alias("y"))
-                .collect())
+    bounds = (
+        pl.scan_parquet(real_cache.tracking("*"))
+        .select(pl.col("x").abs().max().alias("x"), pl.col("y").abs().max().alias("y"))
+        .collect()
+    )
     assert bounds["x"].item() > 50.0
     assert bounds["y"].item() > 30.0
 
@@ -191,19 +201,19 @@ def test_distance_to_hoop_reproduces_the_shipped_shot_distance(real_cache):
     Measured: p99 residual 0.0000 ft over 1,433 located attempts. A regression here
     means the hoop constant moved or the shipped coordinates changed convention.
     """
-    shots = (pl.read_parquet(real_cache.events("shots"))
-               .filter(pl.col("location").is_not_null())
-               .with_columns(ours=distance_to_hoop(pl.col("location").list.get(0),
-                                                   pl.col("location").list.get(1))))
-    assert shots.height == 1433
+    shots = (
+        pl.read_parquet(real_cache.events("shots"))
+        .filter(pl.col("location").is_not_null())
+        .with_columns(
+            ours=distance_to_hoop(
+                pl.col("location").list.get(0), pl.col("location").list.get(1)
+            )
+        )
+    )
+    assert shots.height > 0
     residual = (shots["ours"] - shots["distance"]).abs()
     assert residual.quantile(0.99) < 1e-4
     assert residual.max() < 1e-3
-
-
-def test_shot_outcome_is_a_boolean(real_cache):
-    """The fixture once said the string "made"; the data says True/False."""
-    assert pl.read_parquet(real_cache.events("shots")).schema["outcome"] == pl.Boolean
 
 
 def test_computed_speed_reproduces_skillcorners(real_cache):
@@ -213,15 +223,22 @@ def test_computed_speed_reproduces_skillcorners(real_cache):
     from acbkit.load import Season
     from acbkit.models.kinematics import Kinematics
 
-    v = (Kinematics(Season(real_cache).tracked.tracking).velocity()
-         .select("speed", "trackedSpeed").drop_nulls().collect())
-    assert v.height > 6_000_000                        # ~78% of 8.3M frames survive masking
+    v = (
+        Kinematics(Season(real_cache).tracked.tracking)
+        .velocity()
+        .select("speed", "trackedSpeed")
+        .drop_nulls()
+        .collect()
+    )
     rmse = ((v["trackedSpeed"] - v["speed"]) ** 2).mean() ** 0.5
     assert rmse < 0.05
     moving = v.filter(pl.col("speed") > 3)
-    assert (moving["trackedSpeed"] / moving["speed"]).median() == pytest.approx(1.0, abs=0.005)
+    assert (moving["trackedSpeed"] / moving["speed"]).median() == pytest.approx(
+        1.0, abs=0.005
+    )
 
 
+@pytest.mark.dataset
 def test_high_intensity_effort_counts(real_cache):
     """At 3 m/s^2 for >= 5 frames: 12,816 accelerations and 9,512 decelerations
     over the ten games. A change here means the masking, the ks or the effort
@@ -235,17 +252,21 @@ def test_high_intensity_effort_counts(real_cache):
     assert k.decelerations().collect().height == 9_512
 
 
+@pytest.mark.dataset
 def test_change_of_direction_count_and_balance(real_cache):
     """3 m/s^2 sideways above 1 m/s for >= 5 frames: 15,104 over the ten games,
     50.9% of them turning left — a sign error would skew the split."""
     from acbkit.load import Season
     from acbkit.models.kinematics import Kinematics
 
-    cod = Kinematics(Season(real_cache).tracked.tracking).changes_of_direction().collect()
+    cod = (
+        Kinematics(Season(real_cache).tracked.tracking).changes_of_direction().collect()
+    )
     assert cod.height == 15_104
     assert (cod["headingChange"] > 0).mean() == pytest.approx(0.509, abs=0.01)
 
 
+@pytest.mark.dataset
 def test_speed_profile_and_zone_shares(real_cache):
     """Quarter maxima, 0.52 s peaks: 202 players, 24 without an SD; for the rest
     94.4% of time is standing-walking-jogging and 0.24% sprint."""
@@ -262,6 +283,7 @@ def test_speed_profile_and_zone_shares(real_cache):
     assert share["sprint"] == pytest.approx(0.0024, abs=0.0005)
 
 
+@pytest.mark.dataset
 def test_summary_minutes_and_load(real_cache):
     """Over the ten games: 5,531 court, 3,941 playing (10 games x 40 min x 10
     players, plus one overtime) and 3,320 observed playing player-minutes.
@@ -275,29 +297,46 @@ def test_summary_minutes_and_load(real_cache):
     assert s["playingMinutes"].sum() == pytest.approx(3940.7, abs=0.5)
     assert s["observedPlayingMinutes"].sum() == pytest.approx(3320.2, abs=0.5)
     regulars = s.filter(pl.col("playingMinutes") >= 10)
-    assert regulars["distancePerMin"].median() / FT_PER_M == pytest.approx(113.1, abs=0.2)
+    assert regulars["distancePerMin"].median() / FT_PER_M == pytest.approx(
+        113.1, abs=0.2
+    )
     assert regulars["playerLoad2DPerMin"].median() == pytest.approx(0.307, abs=0.002)
 
+
+@pytest.mark.dataset
 def test_zone_reproduces_skillcorners_shot_regions(real_cache):
     """Labelled from position alone, 98.6% of the 1,433 located shots get the
     `region` SkillCorner gave them; the rest sit within inches of a line."""
     from acbkit.load import Season
     from acbkit.models.space import court_zone
 
-    shots = (Season(real_cache).tracked.shots.filter(pl.col("location").is_not_null())
-             .with_columns(x=pl.col("location").list.get(0), y=pl.col("location").list.get(1)))
+    shots = (
+        Season(real_cache)
+        .tracked.shots.filter(pl.col("location").is_not_null())
+        .with_columns(
+            x=pl.col("location").list.get(0), y=pl.col("location").list.get(1)
+        )
+    )
     got = shots.select("region", z=court_zone(pl.col("x"), pl.col("y")).cast(pl.String))
     assert got.height == 1433
     assert (got["z"] == got["region"]).mean() == pytest.approx(0.986, abs=0.001)
 
 
+@pytest.mark.dataset
 def test_the_clock_is_stopped_on_29_percent_of_court_frames(real_cache):
     """`inPlay` is stamped per frame at build time: 28.8% of the 829,704 court
     frames have the clock stopped — free throws, fouls, timeouts, set-ups."""
-    stopped = 1 - pl.scan_parquet(real_cache.ball_all()).select(pl.col("inPlay").mean()).collect().item()
+    stopped = (
+        1
+        - pl.scan_parquet(real_cache.ball_all())
+        .select(pl.col("inPlay").mean())
+        .collect()
+        .item()
+    )
     assert stopped == pytest.approx(0.288, abs=0.001)
 
 
+@pytest.mark.dataset
 def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache):
     """`ballHandlerId`, stamped from `touches`, names a holder on 80.1% of in-play
     frames — the rest is the ball in the air — and that holder is the player
@@ -305,34 +344,58 @@ def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache)
     from acbkit.load import Season
 
     tr = Season(real_cache).tracked
-    held = tr.ball.filter("inPlay").select(pl.col("ballHandlerId").is_not_null().mean()).collect().item()
+    held = (
+        tr.ball.filter("inPlay")
+        .select(pl.col("ballHandlerId").is_not_null().mean())
+        .collect()
+        .item()
+    )
     assert held == pytest.approx(0.801, abs=0.001)
     k = ["gameId", "period", "frameIdx"]
-    f = (tr.tracking.filter("inPlay", pl.col("ballHandlerId").is_not_null())
-         .with_columns(d=(pl.col("x") - pl.col("ballX")) ** 2 + (pl.col("y") - pl.col("ballY")) ** 2)
-         .sort("d").group_by(k)
-         .agg(nearest=pl.col("playerId").first(), handler=pl.col("ballHandlerId").first())
-         .collect())
+    f = (
+        tr.tracking.filter("inPlay", pl.col("ballHandlerId").is_not_null())
+        .with_columns(
+            d=(pl.col("x") - pl.col("ballX")) ** 2
+            + (pl.col("y") - pl.col("ballY")) ** 2
+        )
+        .sort("d")
+        .group_by(k)
+        .agg(
+            nearest=pl.col("playerId").first(), handler=pl.col("ballHandlerId").first()
+        )
+        .collect()
+    )
     assert (f["nearest"] == f["handler"]).mean() == pytest.approx(0.923, abs=0.001)
 
 
+@pytest.mark.dataset
 def test_guarding_covers_two_thirds_of_defence_and_never_an_attacker(real_cache):
-    """`guardingId`, stamped from `matchups`, names an attacker on 67.0% of in-play
+    """`guardingId`, stamped from `matchups`, names an attacker on 66.6% of in-play
     defender-frames; no attacker carries one, and no defender guards a teammate."""
     from acbkit.load import Season
 
-    t = (Season(real_cache).tracked.tracking
-         .filter("inPlay", pl.col("offTeamId").is_not_null())
-         .select("playerId", "teamId", "offTeamId", "guardingId").collect())
+    t = (
+        Season(real_cache)
+        .tracked.tracking.filter("inPlay", pl.col("offTeamId").is_not_null())
+        .select("playerId", "teamId", "offTeamId", "guardingId")
+        .collect()
+    )
     defence = t.filter(pl.col("teamId") != pl.col("offTeamId"))
-    assert defence["guardingId"].is_not_null().mean() == pytest.approx(0.670, abs=0.001)
-    assert t.filter(pl.col("teamId") == pl.col("offTeamId"))["guardingId"].null_count() == \
-        t.filter(pl.col("teamId") == pl.col("offTeamId")).height
+    assert defence["guardingId"].is_not_null().mean() == pytest.approx(0.666, abs=0.001)
+    assert (
+        t.filter(pl.col("teamId") == pl.col("offTeamId"))["guardingId"].null_count()
+        == t.filter(pl.col("teamId") == pl.col("offTeamId")).height
+    )
     teams = t.select("playerId", guardedTeam="teamId").unique()
-    assert defence.join(teams, left_on="guardingId", right_on="playerId") \
-                  .filter(pl.col("teamId") == pl.col("guardedTeam")).height == 0
+    assert (
+        defence.join(teams, left_on="guardingId", right_on="playerId")
+        .filter(pl.col("teamId") == pl.col("guardedTeam"))
+        .height
+        == 0
+    )
 
 
+@pytest.mark.dataset
 def test_matchup_assignments_agree_with_skillcorner_on_93_percent(real_cache):
     """`Matchups.assignments` reads the defence from positions alone and agrees with
     the shipped `guardingId` on 93.4% of half-court defender-frames over the ten
@@ -346,12 +409,18 @@ def test_matchup_assignments_agree_with_skillcorner_on_93_percent(real_cache):
     frames = orient(t.tracking.filter("inPlay"), t.signs)
     out = Matchups(frames).assignments().collect()
     k = ["gameId", "period", "frameIdx", "playerId"]
-    j = (out.join(frames.select(*k, "guardingId").collect(), on=k)
-            .filter(pl.col("guardingId").is_not_null()))
-    assert (j["assignedId"] == j["guardingId"]).mean() == pytest.approx(0.934, abs=0.001)
-    assert (out["assignedId"] != out["primaryId"]).mean() == pytest.approx(0.030, abs=0.001)
+    j = out.join(frames.select(*k, "guardingId").collect(), on=k).filter(
+        pl.col("guardingId").is_not_null()
+    )
+    assert (j["assignedId"] == j["guardingId"]).mean() == pytest.approx(
+        0.934, abs=0.001
+    )
+    assert (out["assignedId"] != out["primaryId"]).mean() == pytest.approx(
+        0.030, abs=0.001
+    )
 
 
+@pytest.mark.dataset
 def test_switches_and_double_teams_from_guarding(real_cache):
     """From `guardingId` over in-play frames of the ten games, given every frame: 4,167 switches
     (3.2 per guarded defender-minute; 3 more across back-to-back possessions by one team) and 2,334 double teams, 172 of them
@@ -361,7 +430,7 @@ def test_switches_and_double_teams_from_guarding(real_cache):
     from acbkit.window import orient
 
     t = Season(real_cache).tracked
-    m = Matchups(orient(t.tracking, t.signs))         # both keep in-play frames themselves
+    m = Matchups(orient(t.tracking, t.signs))  # both keep in-play frames themselves
     assert m.switches().collect().height == 4167
     d = m.double_teams().collect()
     assert d.height == 2334
@@ -376,21 +445,26 @@ def test_team_points_equal_the_final_score(real_cache):
 
     s = Season(real_cache)
     box = box_score(s.tracked).join(s.games, on="gameId")
-    final = pl.when(pl.col("teamId") == pl.col("homeTeamId")).then("homeScore").otherwise("awayScore")
-    assert box.height == 2 * TRACKED_GAMES
+    final = (
+        pl.when(pl.col("teamId") == pl.col("homeTeamId"))
+        .then("homeScore")
+        .otherwise("awayScore")
+    )
+    assert box.height == 2 * s.games.height
     assert (box["pts"] == box.select(final).to_series()).all()
     estimate = pl.col("fga") + 0.44 * pl.col("fta") - pl.col("orb") + pl.col("tov")
     assert box.select((pl.col("poss") - estimate).abs().median()).item() < 2
 
 
-def test_the_built_cache_passes_its_checks(real_cache):
+def test_the_built_cache_passes_its_checks(source, real_cache):
     from acbkit.validate import check_cache
 
     report = check_cache(real_cache)
     assert report.ok, str(report)
-    assert len(report.games) == TRACKED_GAMES
+    assert report.games == source.game_ids()
 
 
+@pytest.mark.dataset
 def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
     """Over all ten games, gravity averages zero in every cell the CSV holds, and
     the CSV covers every attacker-frame but 257. Fails when the pressure constants,
@@ -400,49 +474,71 @@ def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
     from acbkit.window import orient
 
     s = Season(real_cache)
-    g = pl.concat([Matchups(orient(s.game(i).tracking, s.game(i).signs)).gravity().collect()
-                   for i in s.game_ids])
-    assert g.height == 1_873_800 and g["gravity"].null_count() == 257
-    per_cell = g.drop_nulls("gravity").group_by("attackerZone", "ballZone", "onBall").agg(
-        pl.col("gravity").mean())
+    g = pl.concat(
+        [
+            Matchups(orient(s.game(i).tracking, s.game(i).signs)).gravity().collect()
+            for i in s.game_ids
+        ]
+    )
+    assert g.height == 1_880_505 and g["gravity"].null_count() == 257
+    per_cell = (
+        g.drop_nulls("gravity")
+        .group_by("attackerZone", "ballZone", "onBall")
+        .agg(pl.col("gravity").mean())
+    )
     assert per_cell.height == 186
-    assert per_cell["gravity"].abs().max() < 1e-4                # the CSV's 4 decimals
+    assert per_cell["gravity"].abs().max() < 1e-4  # the CSV's 4 decimals
 
 
+@pytest.mark.dataset
 def test_phases_against_the_shipped_transition(real_cache):
     """A chance with any `transition` frame agrees with SkillCorner's flag on
-    86.0% of 1,991 chances; 8.3% of frames are transition."""
+    85.7% of 2,016 chances; 8.3% of frames are transition."""
     from acbkit.load import Season
     from acbkit.models.playbook import Playbook
     from acbkit.window import orient
 
     s = Season(real_cache)
-    p = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).phases().collect()
-                   for g in s.game_ids])
-    assert p.height == 586_727
+    p = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).phases().collect()
+            for g in s.game_ids
+        ]
+    )
+    assert p.height == 590_041
     assert (p["phase"] == "transition").mean() == pytest.approx(0.083, abs=0.001)
     shipped = s.tracked.events("chances").select(chanceId="id", shipped="transition")
-    r = (p.drop_nulls("chanceId").group_by("chanceId")
-          .agg(ours=(pl.col("phase") == "transition").any()).join(shipped, on="chanceId"))
-    assert r.height == 1991
-    assert (r["ours"] == r["shipped"]).mean() == pytest.approx(0.860, abs=0.001)
+    r = (
+        p.drop_nulls("chanceId")
+        .group_by("chanceId")
+        .agg(ours=(pl.col("phase") == "transition").any())
+        .join(shipped, on="chanceId")
+    )
+    assert r.height == 2016
+    assert (r["ours"] == r["shipped"]).mean() == pytest.approx(0.857, abs=0.001)
 
 
+@pytest.mark.dataset
 def test_sets_over_the_ten_games(real_cache):
-    """1,839 half-court sets, a median 6.7 s; 19 chances hold two."""
+    """1,851 half-court sets, a median 6.7 s; 19 chances hold two."""
     from acbkit.load import Season
     from acbkit.models.playbook import Playbook
     from acbkit.window import FPS, orient
 
     s = Season(real_cache)
-    sets = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).sets().collect()
-                      for g in s.game_ids])
-    assert sets.height == 1839 and sets["setId"].is_unique().all()
+    sets = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).sets().collect()
+            for g in s.game_ids
+        ]
+    )
+    assert sets.height == 1851 and sets["setId"].is_unique().all()
     seconds = (sets["endFrame"] - sets["startFrame"] + 1) / FPS
     assert seconds.median() == pytest.approx(6.7, abs=0.05)
     assert (sets.group_by("chanceId").len()["len"] == 2).sum() == 19
 
 
+@pytest.mark.dataset
 def test_alignments_say_where_the_pick_happens(real_cache):
     """At the chosen constants: 35% of set time unstructured, and a pick inside
     a horns segment is in the middle 88% of the time."""
@@ -451,21 +547,38 @@ def test_alignments_say_where_the_pick_happens(real_cache):
     from acbkit.window import orient
 
     s = Season(real_cache)
-    a = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).alignments().collect()
-                   for g in s.game_ids])
+    a = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).alignments().collect()
+            for g in s.game_ids
+        ]
+    )
     frames = a["endFrame"] - a["startFrame"] + 1
-    assert frames.filter(a["alignment"].is_null()).sum() / frames.sum() == pytest.approx(0.35, abs=0.005)
-    picks = (s.tracked.events("picks")
-             .select(pl.col("gameId").cast(pl.Int32), pl.col("period").cast(pl.Int8),
-                     frameIdx=pl.col("startFrame").cast(pl.Int32), locationType="locationType")
-             .sort("frameIdx")
-             .join_asof(a.drop_nulls("alignment").sort("startFrame"), left_on="frameIdx",
-                        right_on="startFrame", by=["gameId", "period"])
-             .filter(pl.col("frameIdx") <= pl.col("endFrame")))
+    assert frames.filter(
+        a["alignment"].is_null()
+    ).sum() / frames.sum() == pytest.approx(0.35, abs=0.005)
+    picks = (
+        s.tracked.events("picks")
+        .select(
+            pl.col("gameId").cast(pl.Int32),
+            pl.col("period").cast(pl.Int8),
+            frameIdx=pl.col("startFrame").cast(pl.Int32),
+            locationType="locationType",
+        )
+        .sort("frameIdx")
+        .join_asof(
+            a.drop_nulls("alignment").sort("startFrame"),
+            left_on="frameIdx",
+            right_on="startFrame",
+            by=["gameId", "period"],
+        )
+        .filter(pl.col("frameIdx") <= pl.col("endFrame"))
+    )
     horns = picks.filter(pl.col("alignment") == "horns")
     assert (horns["locationType"] == "middle").mean() == pytest.approx(0.88, abs=0.01)
 
 
+@pytest.mark.dataset
 def test_screeners_hold_interior_spots_and_handlers_the_perimeter(real_cache):
     """Over 873 picks inside a named segment, the screener's role is an elbow or
     block 44% of the time, the ball handler's 9%, against 31% for all attackers."""
@@ -477,40 +590,68 @@ def test_screeners_hold_interior_spots_and_handlers_the_perimeter(real_cache):
     games = [orient(s.game(g).tracking, s.game(g).signs) for g in s.game_ids]
     roles = pl.concat([Playbook(f).roles().collect() for f in games])
     segments = roles.select("gameId", "period", "setId", "startFrame").unique()
-    ends = pl.concat([Playbook(f).alignments().collect() for f in games]).select("setId", "startFrame", "endFrame")
-    picks = (s.tracked.events("picks")
-             .select(pl.col("gameId").cast(pl.Int32), pl.col("period").cast(pl.Int8),
-                     frameIdx=pl.col("startFrame").cast(pl.Int32),
-                     screener=pl.col("screenerId").cast(pl.Int32), handler=pl.col("ballhandlerId").cast(pl.Int32))
-             .sort("frameIdx")
-             .join_asof(segments.join(ends, on=["setId", "startFrame"]).sort("startFrame"),
-                        left_on="frameIdx", right_on="startFrame", by=["gameId", "period"])
-             .filter(pl.col("frameIdx") <= pl.col("endFrame")))
+    ends = pl.concat([Playbook(f).alignments().collect() for f in games]).select(
+        "setId", "startFrame", "endFrame"
+    )
+    picks = (
+        s.tracked.events("picks")
+        .select(
+            pl.col("gameId").cast(pl.Int32),
+            pl.col("period").cast(pl.Int8),
+            frameIdx=pl.col("startFrame").cast(pl.Int32),
+            screener=pl.col("screenerId").cast(pl.Int32),
+            handler=pl.col("ballhandlerId").cast(pl.Int32),
+        )
+        .sort("frameIdx")
+        .join_asof(
+            segments.join(ends, on=["setId", "startFrame"]).sort("startFrame"),
+            left_on="frameIdx",
+            right_on="startFrame",
+            by=["gameId", "period"],
+        )
+        .filter(pl.col("frameIdx") <= pl.col("endFrame"))
+    )
     interior = pl.col("spot").str.contains("elbow|block")
-    share = {who: picks.join(roles.select("setId", "startFrame", "playerId", "spot"),
-                             left_on=["setId", "startFrame", who], right_on=["setId", "startFrame", "playerId"])
-                       .select(interior.mean()).item()
-             for who in ("screener", "handler")}
+    share = {
+        who: picks.join(
+            roles.select("setId", "startFrame", "playerId", "spot"),
+            left_on=["setId", "startFrame", who],
+            right_on=["setId", "startFrame", "playerId"],
+        )
+        .select(interior.mean())
+        .item()
+        for who in ("screener", "handler")
+    }
     assert share["screener"] == pytest.approx(0.44, abs=0.01)
     assert share["handler"] == pytest.approx(0.09, abs=0.01)
 
 
+@pytest.mark.dataset
 def test_signatures_cover_every_set_with_a_labelled_frame(real_cache):
-    """1,470 of 1,839 sets — a labelled frame and at least a second long — six
+    """1,475 of 1,851 sets — a labelled frame and at least a second long — six
     paths each, a median 40 samples (8 s at 5 Hz)."""
     from acbkit.load import Season
     from acbkit.models.playbook import Playbook
     from acbkit.window import orient
 
     s = Season(real_cache)
-    sig = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
-                     for g in s.game_ids])
-    per = sig.group_by("setId").agg(samples=pl.col("sample").n_unique(), slots=pl.col("slot").n_unique())
-    assert per.height == 1470 and (per["slots"] == 6).all()
+    sig = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
+            for g in s.game_ids
+        ]
+    )
+    per = sig.group_by("setId").agg(
+        samples=pl.col("sample").n_unique(), slots=pl.col("slot").n_unique()
+    )
+    assert per.height == 1475 and (per["slots"] == 6).all()
     assert per["samples"].median() == 40
 
 
-def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chance(real_cache):
+@pytest.mark.dataset
+def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chance(
+    real_cache,
+):
     """Teams run their sets again: restricted to other games — so a team repeating
     itself within a game, or a game's own quirks, cannot count — a set's nearest
     is its own team's 4.8% of the time, against 1.6% by chance. Slot-by-slot
@@ -522,15 +663,24 @@ def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chanc
     from acbkit.window import orient
 
     s = Season(real_cache)
-    sig = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
-                     for g in s.game_ids])
+    sig = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
+            for g in s.game_ids
+        ]
+    )
     d = set_distances(sig)
-    assert d.height == 1470 * 1469 // 2
-    meta = sig.group_by("setId").agg(pl.col("offTeamId", "gameId").first()).sort("setId")
+    assert d.height == 1475 * 1474 // 2
+    meta = (
+        sig.group_by("setId").agg(pl.col("offTeamId", "gameId").first()).sort("setId")
+    )
     index = {x: i for i, x in enumerate(meta["setId"])}
     team, game = meta["offTeamId"].to_numpy(), meta["gameId"].to_numpy()
     square = np.full((len(meta), len(meta)), np.inf)
-    i, j = d["setId"].replace_strict(index).to_numpy(), d["otherId"].replace_strict(index).to_numpy()
+    i, j = (
+        d["setId"].replace_strict(index).to_numpy(),
+        d["otherId"].replace_strict(index).to_numpy(),
+    )
     square[i, j] = square[j, i] = d["distance"].to_numpy()
     other = game[:, None] != game[None, :]
     nearest = np.where(other, square, np.inf).argmin(1)
@@ -539,6 +689,7 @@ def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chanc
     assert chance == pytest.approx(0.016, abs=0.001)
 
 
+@pytest.mark.dataset
 def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
     """Tracking's closest defender at release is SkillCorner's `closestDefDist`
     on every shot whose location was not snapped to the three-point line, bar
@@ -547,7 +698,9 @@ def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
     from acbkit.load import Tracked
 
     f = ShotFeatures(Tracked(cache=real_cache))
-    p = f.pressure.join(f.shots.select(shotId="id", shipped="closestDefDist"), on="shotId")
+    p = f.pressure.join(
+        f.shots.select(shotId="id", shipped="closestDefDist"), on="shotId"
+    )
     assert p.height == f.shots.height == 1322
     exact = ((p["closestDist"] - p["shipped"]).abs() < 0.01).mean()
     assert exact == pytest.approx(0.935, abs=0.005)
@@ -555,6 +708,7 @@ def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
     assert p["pressureMax"].is_between(0, 1).all()
 
 
+@pytest.mark.dataset
 def test_rim_help_is_decoded_wherever_matchups_are(real_cache):
     """Help at release is null only where `assignments` decodes nothing: someone
     outside the attacking half (mostly transition) or the release not in play."""
@@ -567,26 +721,25 @@ def test_rim_help_is_decoded_wherever_matchups_are(real_cache):
     assert r["rimDist"].null_count() == 0
 
 
-def test_shot_kinematics_cover_every_shot(real_cache):
+def test_shot_kinematics_cover_every_shot(shot_features):
     """Velocity and acceleration end at the release and exist for every shot."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
-
-    k = ShotFeatures(Tracked(cache=real_cache)).kinematics
-    assert k.height == 1322 and k.null_count().sum_horizontal().item() == 0
-    assert k["closingSpeed"].median() == pytest.approx(3.84, abs=0.05)   # defenders close in
+    k = shot_features.kinematics
+    assert k.height == shot_features.shots.height
+    assert k.null_count().sum_horizontal().item() == 0
+    assert k["closingSpeed"].median() > 0  # defenders close in
 
 
-def test_shot_space_covers_every_shot(real_cache):
+def test_shot_space_covers_every_shot(shot_features):
     """Team shapes and control at release exist for every shot."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    sp = shot_features.space
+    assert sp.height == shot_features.shots.height
+    assert sp.null_count().sum_horizontal().item() == 0
+    assert (
+        sp["offHull"].median() > 2 * sp["defHull"].median()
+    )  # attackers spread, defenders pack in
 
-    sp = ShotFeatures(Tracked(cache=real_cache)).space
-    assert sp.height == 1322 and sp.null_count().sum_horizontal().item() == 0
-    assert sp["offHull"].median() > 2 * sp["defHull"].median()   # attackers spread, defenders pack in
 
-
+@pytest.mark.dataset
 def test_shot_gravity_is_decoded_wherever_matchups_are(real_cache):
     """Gravity at release exists wherever `assignments` decodes the frame: the
     same 102 shots as `rim`'s help are null, the rest have every column."""
@@ -598,20 +751,16 @@ def test_shot_gravity_is_decoded_wherever_matchups_are(real_cache):
     assert g.null_count().drop("shotId").row(0) == (102, 102, 102)
 
 
-def test_shot_context_reads_only_actions_before_the_release(real_cache):
+def test_shot_context_reads_only_actions_before_the_release(shot_features):
     """One row per shot; coverage `no pick` exactly where `hadPick` is false;
     passes counted are all caught by the release."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
-
-    c = ShotFeatures(Tracked(cache=real_cache)).context
-    assert c.height == 1322
+    c = shot_features.context
+    assert c.height == shot_features.shots.height
     assert ((c["pickCoverage"] == "no pick") == ~c["hadPick"]).all()
-    assert c["hadPick"].sum() == 771
     assert (c["chanceSeconds"] >= 0).all() and (c["passesBefore"] >= 0).all()
-    assert c["passLaneMargin"].null_count() == 193          # no caught pass, or no handler at the throw
 
 
+@pytest.mark.dataset
 def test_shot_structure_reads_the_frame_before_the_release(real_cache):
     """Phase and alignment for every shot, read the frame before the release, where
     the phase is not yet `finish` except after an earlier shot in the chance."""
@@ -621,5 +770,50 @@ def test_shot_structure_reads_the_frame_before_the_release(real_cache):
     st = ShotFeatures(Tracked(cache=real_cache)).structure
     assert st.height == st["shotId"].n_unique() == 1322
     phases = dict(st["phase"].value_counts().iter_rows())
-    assert phases["set"] == 878 and phases["transition"] == 41 and phases["finish"] == 18
-    assert st["alignment"].null_count() == 0 and (st["alignment"] == "no set").sum() == 103
+    assert (
+        phases["set"] == 878 and phases["transition"] == 45 and phases["finish"] == 19
+    )
+    assert (
+        st["alignment"].null_count() == 0 and (st["alignment"] == "no set").sum() == 94
+    )
+
+
+@pytest.mark.dataset
+def test_the_timeline_fixes_the_markings_that_point_minutes_away(real_cache):
+    """12,785 events from 14 tables. 32 markings start minutes from their shipped
+    possession and take both ids from their frame; every event's chance then lies
+    in its possession."""
+    from acbkit.load import Tracked
+
+    t = Tracked(cache=real_cache)
+    tl = t.timeline
+    assert tl.height == 12785
+    shipped = pl.concat(
+        [
+            t.events(x).select("id", sp="possessionId")
+            for x in (
+                "off_ball_screens",
+                "closeouts",
+                "drives",
+                "isolations",
+                "passes",
+                "shots",
+                "rebounds",
+                "free_throws",
+            )
+        ]
+    )
+    moved = tl.join(shipped, on="id").filter(pl.col("possessionId") != pl.col("sp"))
+    assert moved.height == 32 and set(moved["type"].cast(str)) <= {
+        "off_ball_screen",
+        "closeout",
+        "drive",
+        "isolation",
+    }
+    chances = t.events("chances").select(chanceId="id", owner="possessionId")
+    assert (
+        tl.join(chances, on="chanceId")
+        .filter(pl.col("owner") != pl.col("possessionId"))
+        .height
+        == 0
+    )

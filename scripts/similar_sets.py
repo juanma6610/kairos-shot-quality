@@ -37,13 +37,20 @@ def clock(seconds: float) -> str:
 
 def main() -> None:
     s = season()
-    sig = pl.concat([Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
-                     for g in s.game_ids])
+    sig = pl.concat(
+        [
+            Playbook(orient(s.game(g).tracking, s.game(g).signs)).signatures().collect()
+            for g in s.game_ids
+        ]
+    )
     d = set_distances(sig)
     ids = sig["setId"].unique().sort().to_list()
     index = {sid: i for i, sid in enumerate(ids)}
     square = np.zeros((len(ids), len(ids)))
-    i, j = d["setId"].replace_strict(index).to_numpy(), d["otherId"].replace_strict(index).to_numpy()
+    i, j = (
+        d["setId"].replace_strict(index).to_numpy(),
+        d["otherId"].replace_strict(index).to_numpy(),
+    )
     square[i, j] = square[j, i] = d["distance"].to_numpy()
     np.fill_diagonal(square, np.inf)
 
@@ -57,8 +64,10 @@ def main() -> None:
     teams = sig.group_by("setId").agg(pl.col("offTeamId").first())
     team_of = dict(teams.iter_rows())
     same = np.mean([team_of[ids[g]] == team_of[ids[anchor]] for g in group[1:]])
-    print(f"group around {ids[anchor]}: mean distance {np.mean(distance[1:]):.1f} ft, "
-          f"{same:.0%} of the nine from the same team")
+    print(
+        f"group around {ids[anchor]}: mean distance {np.mean(distance[1:]):.1f} ft, "
+        f"{same:.0%} of the nine from the same team"
+    )
 
     fig, axes = plt.subplots(2, 5, figsize=(20, 9), dpi=150)
     fig.patch.set_facecolor("#fcfcfb")
@@ -73,36 +82,83 @@ def main() -> None:
             if slot == 5:
                 ax.plot(x, y, color=BALL_COLOR, lw=1.2, ls=(0, (3, 2)), zorder=3)
                 continue
-            ax.plot(x, y, color=SLOT_COLORS[slot], lw=2, solid_capstyle="round", zorder=4)
-            ax.scatter(x[:1], y[:1], s=40, color=SLOT_COLORS[slot], edgecolor="#fcfcfb", lw=1.5, zorder=5)
-            ax.annotate(names[slot], (x[-1], y[-1]), xytext=(3, 3), textcoords="offset points",
-                        fontsize=7, color=MUTED, zorder=6)
+            ax.plot(
+                x, y, color=SLOT_COLORS[slot], lw=2, solid_capstyle="round", zorder=4
+            )
+            ax.scatter(
+                x[:1],
+                y[:1],
+                s=40,
+                color=SLOT_COLORS[slot],
+                edgecolor="#fcfcfb",
+                lw=1.5,
+                zorder=5,
+            )
+            ax.annotate(
+                names[slot],
+                (x[-1], y[-1]),
+                xytext=(3, 3),
+                textcoords="offset points",
+                fontsize=7,
+                color=MUTED,
+                zorder=6,
+            )
         seconds = (one["sample"].max() + 1) / 5
         label = "query" if g == anchor else f"{dist:.1f} ft"
-        ax.set_title(f"{label} · {head['alignment']} · {seconds:.0f} s\n"
-                     f"game {head['gameId']} Q{head['period']} {clock(head['gameClock'])} · "
-                     f"team {head['offTeamId']}", fontsize=9, color=INK, loc="left")
-    handles = [plt.Line2D([], [], color=c, lw=2, label=f"slot {k}") for k, c in enumerate(SLOT_COLORS)]
-    handles.append(plt.Line2D([], [], color=BALL_COLOR, lw=1.2, ls=(0, (3, 2)), label="ball"))
-    fig.legend(handles=handles, loc="lower center", ncol=6, frameon=False, fontsize=9, labelcolor=INK)
-    fig.suptitle("The ten most similar sets — a dot marks where each path starts; each set's slots are "
-                 "named by its own alignment, and mirrored sets are shown on the template's side",
-                 fontsize=11, color=INK, x=0.01, ha="left")
+        ax.set_title(
+            f"{label} · {head['alignment']} · {seconds:.0f} s\n"
+            f"game {head['gameId']} Q{head['period']} {clock(head['gameClock'])} · "
+            f"team {head['offTeamId']}",
+            fontsize=9,
+            color=INK,
+            loc="left",
+        )
+    handles = [
+        plt.Line2D([], [], color=c, lw=2, label=f"slot {k}")
+        for k, c in enumerate(SLOT_COLORS)
+    ]
+    handles.append(
+        plt.Line2D([], [], color=BALL_COLOR, lw=1.2, ls=(0, (3, 2)), label="ball")
+    )
+    fig.legend(
+        handles=handles,
+        loc="lower center",
+        ncol=6,
+        frameon=False,
+        fontsize=9,
+        labelcolor=INK,
+    )
+    fig.suptitle(
+        "The ten most similar sets — a dot marks where each path starts; each set's slots are "
+        "named by its own alignment, and mirrored sets are shown on the template's side",
+        fontsize=11,
+        color=INK,
+        x=0.01,
+        ha="left",
+    )
     fig.tight_layout(rect=(0, 0.04, 1, 0.96))
     OUT.parent.mkdir(exist_ok=True)
     fig.savefig(OUT, facecolor=fig.get_facecolor())
     print(f"wrote {OUT}")
 
-    print("\nclusters: n, silhouette, largest / smallest family, same-team share within families")
+    print(
+        "\nclusters: n, silhouette, largest / smallest family, same-team share within families"
+    )
     for n in (8, 12, 20):
         c = clusters(sig, n)
-        score = silhouette_score(np.where(np.isinf(square), 0, square),
-                                 c.sort(pl.col("setId").replace_strict(index))["cluster"].to_numpy(),
-                                 metric="precomputed")
+        score = silhouette_score(
+            np.where(np.isinf(square), 0, square),
+            c.sort(pl.col("setId").replace_strict(index))["cluster"].to_numpy(),
+            metric="precomputed",
+        )
         sizes = c.group_by("cluster").len()["len"]
-        team = c.group_by("cluster").agg((pl.col("offTeamId").mode().first() == pl.col("offTeamId")).mean())
-        print(f"  n {n:2d}: silhouette {score:.3f}, sizes {sizes.max()} / {sizes.min()}, "
-              f"same team as the family's commonest {team['offTeamId'].mean():.0%}")
+        team = c.group_by("cluster").agg(
+            (pl.col("offTeamId").mode().first() == pl.col("offTeamId")).mean()
+        )
+        print(
+            f"  n {n:2d}: silhouette {score:.3f}, sizes {sizes.max()} / {sizes.min()}, "
+            f"same team as the family's commonest {team['offTeamId'].mean():.0%}"
+        )
 
 
 if __name__ == "__main__":

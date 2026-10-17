@@ -1,4 +1,4 @@
-"""Converts the downloaded files into parquet format and has them in the cache ready for fast reads"""
+"""Build the Parquet cache from the downloaded dataset. `python -m acbkit.convert`."""
 
 import json
 from collections import defaultdict
@@ -12,43 +12,79 @@ from acbkit.schema import BALL_STATES
 from acbkit.validate import check_cache
 from acbkit.window import stamp_spans
 
-##Schema of the tracking data, x/y/z coordinates for every player and the ball, frame by frame.
-F = pl.Float64
-BALL   = pl.Struct({"xyz": pl.List(F), "speed": F, "isDetected": F, "predError": F})
-PLAYER = pl.Struct({"xyz": pl.List(F), "speed": F, "jersey": pl.String,
-                    "playerId": pl.Int64, "isDetected": pl.Int64, "predError": F})
+# Raw tracking JSON, one line per frame: x/y/z for every player and the ball.
+BALL = pl.Struct(
+    {
+        "xyz": pl.List(pl.Float64),
+        "speed": pl.Float64,
+        "isDetected": pl.Float64,
+        "predError": pl.Float64,
+    }
+)
+PLAYER = pl.Struct(
+    {
+        "xyz": pl.List(pl.Float64),
+        "speed": pl.Float64,
+        "jersey": pl.String,
+        "playerId": pl.Int64,
+        "isDetected": pl.Int64,
+        "predError": pl.Float64,
+    }
+)
 
-SCHEMA = {"shotClock": F, "gameClock": F, "ball": BALL,
-          "homePlayers": pl.List(PLAYER), "awayPlayers": pl.List(PLAYER)}
+RAW_TRACKING_SCHEMA = {
+    "shotClock": pl.Float64,
+    "gameClock": pl.Float64,
+    "ball": BALL,
+    "homePlayers": pl.List(PLAYER),
+    "awayPlayers": pl.List(PLAYER),
+}
 
-FRAME_COLUMNS = ["frameIdx", "period", "wallClock", "gameClock", "shotClock", "gameClockStopped",
-          "inPlay", "offTeamId", "possessionId", "chanceId", "ballHandlerId", "ballDefenderId",
-          "ballState"]
+FRAME_COLUMNS = [
+    "period",
+    "frameIdx",
+    "wallClock",
+    "gameClock",
+    "shotClock",
+    "gameClockStopped",
+    "inPlay",
+    "offTeamId",
+    "possessionId",
+    "chanceId",
+    "ballHandlerId",
+    "ballDefenderId",
+    "ballState",
+]
 
 
-def convert(source: Source, cache: Cache, *, games=None, force=False, verify=True) -> None:
-    """Converts data into parquet schema, you can pass specific games to convert
-    or if not it converts all, force makes tracking get processed.
+def convert(
+    source: Source, cache: Cache, *, games=None, force=False, verify=True
+) -> None:
+    """Build the cache from `source`, rebuilding only what is stale.
+
+    Events, games, rosters, players and orientation are pooled over every game,
+    so they are always rebuilt. Tracking is rebuilt for `games` (default: all)
+    when older than its source files, aggregates likewise; `force` rebuilds both
+    regardless, as does a cache stamped with another `CACHE_VERSION`.
 
     `verify` runs `check_cache` on the result and raises `CacheError` if it fails,
     removing the version stamp so nothing reads the cache until it is rebuilt."""
     cache.ensure()
-    # A cache built by another version is rebuilt fully.
-    try:
-        force = force or int(cache.version_file().read_text()) != CACHE_VERSION
-    except (OSError, ValueError):                         # no cache yet, or a bad stamp
-        force = True
-    all_ids =source.game_ids()
-    # Events first: `_convert_tracking` reads events tables from cache to stamp frames with
-    # `offTeamId`, `possessionId`, `chanceId`, `ballHandlerId`, `ballDefenderId`, `ballState`, `guardingId`.
-    _convert_events(source, cache, all_ids)               # pooled, per table
+    rebuild = (
+        force or cache.version() != CACHE_VERSION
+    )  # None: no cache yet, or a bad stamp
+    all_ids = source.game_ids()
+    _convert_events(source, cache, all_ids)
     for game_id in games or all_ids:
         out = cache.tracking(game_id)
-        if (force or _stale(out, source.tracking(game_id))
-                  or _stale(out, source.events(game_id))):
+        if (
+            rebuild
+            or _stale(out, source.tracking(game_id))
+            or _stale(out, source.events(game_id))
+        ):
             _convert_tracking(source, cache, game_id)
     _convert_meta(source, cache, all_ids)
-    _convert_aggregates(source, cache, force=force)
+    _convert_aggregates(source, cache, force=rebuild)
     build_orientation(cache)
     cache.version_file().write_text(str(CACHE_VERSION))
     if verify and not (report := check_cache(cache, games=games)).ok:
@@ -58,16 +94,17 @@ def convert(source: Source, cache: Cache, *, games=None, force=False, verify=Tru
 
 def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     """Write one game's tracking as two Parquet tables.
- 
+
     `tracking/{id}.parquet` holds one row per player per live frame;
-    `ball/{id}.parquet` holds one row per live frame for the ball. 
+    `ball/{id}.parquet` holds one row per live frame for the ball.
     """
-    live = (pl.scan_ndjson(source.tracking(game_id), schema_overrides=SCHEMA)
-              .filter(pl.col("homePlayers").list.len() > 0)) #Remove dead ball situations
-    # Facts about a frame, the same for all ten players and the ball: stamped once
-    # per frame, before the players are split out, so both tables carry them.
-    live = live.with_columns(period=pl.col("period").cast(pl.Int8),
-                             frameIdx=pl.col("frameIdx").cast(pl.Int32))
+    live = pl.scan_ndjson(
+        source.tracking(game_id), schema_overrides=RAW_TRACKING_SCHEMA
+    ).filter(pl.col("homePlayers").list.len() > 0)  # frames with no players on court
+    live = live.with_columns(
+        period=pl.col("period").cast(pl.Int8),
+        frameIdx=pl.col("frameIdx").cast(pl.Int32),
+    )
     live = _with_in_play(live)
     live = _with_attacking_team(live, cache, game_id)
     live = _with_chance(live, cache, game_id)
@@ -82,55 +119,73 @@ def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
     # tell offence from defence.
     meta = json.loads(source.meta(game_id).read_text())
     home_id, away_id = meta["homeTeam"]["teamId"], meta["awayTeam"]["teamId"]
- 
+
     players = (
-        live.unpivot(index=FRAME_COLUMNS, on=["homePlayers", "awayPlayers"],
-                     variable_name="side", value_name="p")
-            .with_columns(side=pl.col("side").replace_strict({"homePlayers": "home", "awayPlayers": "away"}, return_dtype=pl.Categorical))
-            .explode("p", empty_as_null=False)
-            .unnest("p")
-            .select(
-                **frame,
-                side=pl.col("side"),
-                teamId=pl.when(pl.col("side") == "home")
-                         .then(pl.lit(home_id)).otherwise(pl.lit(away_id))
-                         .cast(pl.Int32),
-                playerId=pl.col("playerId").cast(pl.Int32),
-                jersey=pl.col("jersey").cast(pl.Categorical),
-                x=pl.col("xyz").list.get(0).cast(pl.Float32),
-                y=pl.col("xyz").list.get(1).cast(pl.Float32),
-                speed=pl.col("speed").cast(pl.Float32),
-                isDetected=pl.col("isDetected").cast(pl.Boolean),
-                predError=pl.col("predError").cast(pl.Float32),
+        live.unpivot(
+            index=FRAME_COLUMNS,
+            on=["homePlayers", "awayPlayers"],
+            variable_name="side",
+            value_name="player",
+        )
+        .with_columns(
+            side=pl.col("side").replace_strict(
+                {"homePlayers": "home", "awayPlayers": "away"},
+                return_dtype=pl.Categorical,
             )
+        )
+        .explode("player", empty_as_null=False)
+        .unnest("player")
+        .select(
+            **frame,
+            side=pl.col("side"),
+            teamId=pl.when(pl.col("side") == "home")
+            .then(pl.lit(home_id))
+            .otherwise(pl.lit(away_id))
+            .cast(pl.Int32),
+            playerId=pl.col("playerId").cast(pl.Int32),
+            jersey=pl.col("jersey").cast(pl.Categorical),
+            x=pl.col("xyz").list.get(0).cast(pl.Float32),
+            y=pl.col("xyz").list.get(1).cast(pl.Float32),
+            speed=pl.col("speed").cast(pl.Float32),
+            isDetected=pl.col("isDetected").cast(pl.Boolean),
+            predError=pl.col("predError").cast(pl.Float32),
+        )
     )
-    players = _with_guarding(players, cache, game_id).sort("period", "frameIdx", "side", "playerId")
- 
-    b = pl.col("ball").struct.field
-    xyz = b("xyz")
+    players = _with_guarding(players, cache, game_id).sort(
+        "period", "frameIdx", "side", "playerId"
+    )
+
+    field = pl.col("ball").struct.field
+    xyz = field("xyz")
     ball = live.select(
         **frame,
         x=xyz.list.get(0).cast(pl.Float32),
         y=xyz.list.get(1).cast(pl.Float32),
         z=xyz.list.get(2).cast(pl.Float32),
-        speed=b("speed").cast(pl.Float32),
-        isDetected=b("isDetected").cast(pl.Boolean),
-        predError=b("predError").cast(pl.Float32),
+        speed=field("speed").cast(pl.Float32),
+        isDetected=field("isDetected").cast(pl.Boolean),
+        predError=field("predError").cast(pl.Float32),
     ).sort("period", "frameIdx")
- 
+
     players.sink_parquet(cache.tracking(game_id), compression="zstd", statistics=True)
     ball.sink_parquet(cache.ball(game_id), compression="zstd", statistics=True)
+
 
 def _with_in_play(frames: pl.LazyFrame) -> pl.LazyFrame:
     """Add `inPlay`: the game clock ticked into this frame, so the ball is live.
 
     The first frame after a gap has no tick to read, so it is not in play.
     """
-    return (frames.sort("period", "frameIdx")
-                  .with_columns(inPlay=((pl.col("gameClock").diff() != 0) & (pl.col("frameIdx").diff() == 1))
-                  .over("period").fill_null(False)))
+    return frames.sort("period", "frameIdx").with_columns(
+        inPlay=((pl.col("gameClock").diff() != 0) & (pl.col("frameIdx").diff() == 1))
+        .over("period")
+        .fill_null(False)
+    )
 
-def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+
+def _with_attacking_team(
+    frames: pl.LazyFrame, cache: Cache, game_id: int
+) -> pl.LazyFrame:
     """Add `offTeamId` and `possessionId`: which team was attacking on each frame,
     and in which possession, null where none was.
 
@@ -144,13 +199,9 @@ def _with_attacking_team(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl
     to the possession that begins there. Frames before a period's first
     possession and after its last come back null — no team is attacking.
     """
-    possessions = (pl.scan_parquet(cache.events("possessions"))
-                     .filter(pl.col("gameId") == game_id)
-                     .select(period=pl.col("period").cast(pl.Int8),
-                             startFrame=pl.col("startFrame").cast(pl.Int32),
-                             endFrame=pl.col("endFrame").cast(pl.Int32),
-                             offTeamId=pl.col("offTeamId").cast(pl.Int32),
-                             possessionId=pl.col("id")))
+    possessions = _game_spans(
+        cache, "possessions", game_id, offTeamId="offTeamId", possessionId="id"
+    )
     return stamp_spans(frames, possessions, closed="left")
 
 
@@ -160,16 +211,13 @@ def _with_chance(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFra
     Half-open like possessions, but not contiguous. A frame's chance always
     belongs to its possession.
     """
-    chances = (pl.scan_parquet(cache.events("chances"))
-                 .filter(pl.col("gameId") == game_id)
-                 .select(period=pl.col("period").cast(pl.Int8),
-                         startFrame=pl.col("startFrame").cast(pl.Int32),
-                         endFrame=pl.col("endFrame").cast(pl.Int32),
-                         chanceId=pl.col("id")))
+    chances = _game_spans(cache, "chances", game_id, chanceId="id")
     return stamp_spans(frames, chances, closed="left")
 
 
-def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
+def _with_ball_handler(
+    frames: pl.LazyFrame, cache: Cache, game_id: int
+) -> pl.LazyFrame:
     """Add `ballHandlerId` and `ballDefenderId`: who held the ball, and who guarded
     them, on each frame — null while the ball is in the air.
 
@@ -177,13 +225,9 @@ def _with_ball_handler(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.L
     Touches never overlap and a touch's `endFrame` is
     its last held frame.
     """
-    touches = (pl.scan_parquet(cache.events("touches"))
-                 .filter(pl.col("gameId") == game_id)
-                 .select(period=pl.col("period").cast(pl.Int8),
-                         startFrame=pl.col("startFrame").cast(pl.Int32),
-                         endFrame=pl.col("endFrame").cast(pl.Int32),
-                         ballHandlerId=pl.col("playerId").cast(pl.Int32),
-                         ballDefenderId=pl.col("defenderId").cast(pl.Int32)))
+    touches = _game_spans(
+        cache, "touches", game_id, ballHandlerId="playerId", ballDefenderId="defenderId"
+    )
     return stamp_spans(frames, touches, closed="both")
 
 
@@ -192,25 +236,29 @@ def _with_ball_state(frames: pl.LazyFrame, cache: Cache, game_id: int) -> pl.Laz
     (`ballHandlerId`), else `pass` or `shot` while one is in the air, else `loose`
     — loose balls, and a dead ball while the clock is stopped.
 
-    Passes and shots span release to arrival; neither overlaps its
-    own kind but 4 shots do (tip-ins), and the later start wins. A held frame
-    inside a pass or shot span (1.8% of in-play frames, at release and catch) is
-    held. Of in-play frames: held 80.1%, pass 6.6%, shot 5.0%, loose 8.4%.
+    Passes and shots span release to arrival; passes never overlap each other,
+    shots can (tip-ins), and the later start wins. A held frame inside a pass or
+    shot span (at release and catch) is held.
     Needs `ballHandlerId`, so runs after `_with_ball_handler`.
     """
-    def spans(table: str, state: str) -> pl.LazyFrame:
-        return (pl.scan_parquet(cache.events(table))
-                  .filter(pl.col("gameId") == game_id, pl.col("endFrame").is_not_null())
-                  .select(period=pl.col("period").cast(pl.Int8),
-                          startFrame=pl.col("startFrame").cast(pl.Int32),
-                          endFrame=pl.col("endFrame").cast(pl.Int32),
-                          inAir=pl.lit(state)))
-    in_air = pl.concat([spans("passes", "pass"), spans("shots", "shot")])
-    return (stamp_spans(frames, in_air, closed="both")
-            .with_columns(ballState=pl.when(pl.col("ballHandlerId").is_not_null()).then(pl.lit("held"))
-                                      .otherwise(pl.col("inAir").fill_null("loose"))
-                                      .cast(pl.Enum(BALL_STATES)))
-            .drop("inAir"))
+    in_air = pl.concat(
+        [
+            _game_spans(cache, table, game_id, inAir=pl.lit(state)).filter(
+                pl.col("endFrame").is_not_null()
+            )
+            for table, state in (("passes", "pass"), ("shots", "shot"))
+        ]
+    )
+    return (
+        stamp_spans(frames, in_air, closed="both")
+        .with_columns(
+            ballState=pl.when(pl.col("ballHandlerId").is_not_null())
+            .then(pl.lit("held"))
+            .otherwise(pl.col("inAir").fill_null("loose"))
+            .cast(pl.Enum(BALL_STATES))
+        )
+        .drop("inAir")
+    )
 
 
 def _with_guarding(players: pl.LazyFrame, cache: Cache, game_id: int) -> pl.LazyFrame:
@@ -221,39 +269,92 @@ def _with_guarding(players: pl.LazyFrame, cache: Cache, game_id: int) -> pl.Lazy
     attacker can have two defenders. Group by `guardingId` for the attacker's side.
 
     Spans are closed. At a switch the next matchup often starts on the frame the
-    last one ends, and 525 of 14,416 overlap it — by a median one frame, at most
-    80, always onto a different attacker. The as-of join takes the latest span to
-    start, so the new assignment wins: a switch takes effect when its matchup
-    begins. 67.0% of in-play defender-frames have a matchup; the rest stay null.
+    last one ends, and some overlap it briefly, onto a different attacker. The
+    as-of join takes the latest span to start, so the new assignment wins: a
+    switch takes effect when its matchup begins. Defender-frames with no matchup
+    stay null.
 
-    A matchup can outlast its possession by a few frames: 4,011 rows (0.14% of
-    attacker-frames) would give an attacker a `guardingId`. The frame's own
-    `offTeamId` decides, so those are blanked.
+    A matchup can outlast its possession by a few frames, which would give an
+    attacker a `guardingId`. The frame's own `offTeamId` decides, so those are
+    blanked.
     """
-    matchups = (pl.scan_parquet(cache.events("matchups"))
-                  .filter(pl.col("gameId") == game_id)
-                  .select(period=pl.col("period").cast(pl.Int8),
-                          playerId=pl.col("defPlayerId").cast(pl.Int32),
-                          startFrame=pl.col("startFrame").cast(pl.Int32),
-                          endFrame=pl.col("endFrame").cast(pl.Int32),
-                          guardingId=pl.col("offPlayerId").cast(pl.Int32)))
-    return (stamp_spans(players, matchups, closed="both", by=("period", "playerId"))
-            .with_columns(guardingId=pl.when(pl.col("teamId") == pl.col("offTeamId"))
-                                       .then(None).otherwise(pl.col("guardingId"))))
+    matchups = _game_spans(
+        cache, "matchups", game_id, playerId="defPlayerId", guardingId="offPlayerId"
+    )
+    return stamp_spans(
+        players, matchups, closed="both", by=("period", "playerId")
+    ).with_columns(
+        guardingId=pl.when(pl.col("teamId") == pl.col("offTeamId"))
+        .then(None)
+        .otherwise(pl.col("guardingId"))
+    )
 
 
-def _convert_events(source: Source, cache: Cache, ids:list[int])-> None:
-    """Transfroms game centric JSON files  into event centric parquet files.
-    Groups all events of the same type across all games (eg., shots.parquet, fouls.parquet)"""
+def _game_spans(
+    cache: Cache, table: str, game_id: int, **columns: str | pl.Expr
+) -> pl.LazyFrame:
+    """One game's spans from a cached event table, ready for `stamp_spans`:
+    `period`, `startFrame`, `endFrame` and `columns` (new name -> source column).
+    """
+    return (
+        pl.scan_parquet(cache.events(table))
+        .filter(pl.col("gameId") == game_id)
+        .select("period", "startFrame", "endFrame", **columns)
+    )
+
+
+def _convert_events(source: Source, cache: Cache, ids: list[int]) -> None:
+    """Write one Parquet file per event table, pooling every game's rows
+    (`events/shots.parquet`, `events/fouls.parquet`, ...)."""
     tables: dict[str, list[pl.DataFrame]] = defaultdict(list)
-    for game_id in ids:    #read each JSON once
-        blob = json.loads(source.events(game_id).read_text())
-        for name, rows in blob.items():
-            if rows:   # some games have no posts/timeouts 
-                tables[name].append(pl.DataFrame(rows, infer_schema_length=None, strict=False))
-    for name, frames in tables.items():           # one file per table
-        df = _typed_keys(_normalise_frames(pl.concat(frames, how="diagonal_relaxed")))
+    for game_id in ids:
+        game_events = json.loads(source.events(game_id).read_text())
+        for name, rows in game_events.items():
+            if rows:  # some games have no posts/timeouts
+                tables[name].append(
+                    pl.DataFrame(rows, infer_schema_length=None, strict=False)
+                )
+    event_tables = {
+        name: _typed_keys(_normalise_frames(pl.concat(frames, how="diagonal_relaxed")))
+        for name, frames in tables.items()
+    }
+    event_tables["possessions"] = _extend_empty_possessions(
+        event_tables["possessions"], event_tables["chances"]
+    )
+    for name, df in event_tables.items():
         df.write_parquet(cache.events(name), compression="zstd", statistics=True)
+
+
+def _extend_empty_possessions(
+    possessions: pl.DataFrame, chances: pl.DataFrame
+) -> pl.DataFrame:
+    """End a zero-length possession where its last chance ends.
+
+    Some possessions ship ``startFrame == endFrame``, mostly a period's last,
+    yet their chances run on: frames, shots included, that half-open stamping
+    would leave with no attacking team. The possession's own `offTeamId`
+    is known, so stamping it is data, not the `fill_attacking_team` convention.
+    Capped at the next possession's `startFrame` so possessions stay contiguous and
+    never overlap; one whose chances are zero-length too stays as shipped.
+    """
+    last_chance = chances.group_by("possessionId").agg(
+        chanceEnd=pl.col("endFrame").max()
+    )
+    next_start = (
+        pl.col("startFrame")
+        .shift(-1)
+        .over("gameId", "period", order_by=["startFrame", "endFrame"])
+    )
+    return (
+        possessions.join(last_chance, left_on="id", right_on="possessionId", how="left")
+        .with_columns(
+            endFrame=pl.when(pl.col("startFrame") == pl.col("endFrame"))
+            .then(pl.max_horizontal("endFrame", "chanceEnd"))
+            .otherwise("endFrame")
+        )
+        .with_columns(endFrame=pl.min_horizontal("endFrame", next_start))
+        .drop("chanceEnd")
+    )
 
 
 def _normalise_frames(df: pl.DataFrame) -> pl.DataFrame:
@@ -275,58 +376,74 @@ def _normalise_frames(df: pl.DataFrame) -> pl.DataFrame:
 
 def _typed_keys[F: (pl.DataFrame, pl.LazyFrame)](df: F) -> F:
     """One type per key across the cache, as tracking stores them, so joins never
-    widen: every integer `…Id` (`gameId` included) Int32, `period` Int8. Ids top
-    out at 191,313; the strict cast raises rather than wrap if one ever won't fit."""
+    widen: every integer `…Id` (`gameId` included) Int32, `period` Int8. The
+    strict cast raises rather than wrap if an id ever won't fit."""
     schema = df.collect_schema()
     ids = [c for c, t in schema.items() if c.endswith("Id") and t.is_integer()]
-    return df.with_columns(*(pl.col(c).cast(pl.Int32) for c in ids),
-                           *([pl.col("period").cast(pl.Int8)] if "period" in schema else []))
+    return df.with_columns(
+        *(pl.col(c).cast(pl.Int32) for c in ids),
+        *([pl.col("period").cast(pl.Int8)] if "period" in schema else []),
+    )
 
 
 def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
-    """Creates metadata files for the game info the rosters in the tracked games and creates
-     files for all players in the season """
-    games = (pl.read_json(source.matches_index())
-             .filter(pl.col("id").is_in(ids))
-             .select(                  # matches.json ships snake_case
-                 gameId="id",
-                 dateTime="date_time",
-                 homeTeamId=pl.col("home_team").struct.field("id"),
-                 homeTeamName=pl.col("home_team").struct.field("name"),
-                 awayTeamId=pl.col("away_team").struct.field("id"),
-                 awayTeamName=pl.col("away_team").struct.field("name"),
-                 homeScore="home_score",
-                 awayScore="away_score",
-                 competitionId="competition_id",
-                 competitionName="competition_name",
-                 competitionEditionId="competition_edition_id",
-                 seasonId="season_id",
-                 season="season",
-                 status="status",
-             ))
+    """Write `games`, `rosters` (tracked games) and `players` (everyone in the
+    tracked games or the season aggregates, aliases merged)."""
+    games = (
+        pl.read_json(source.matches_index())
+        .filter(pl.col("id").is_in(ids))
+        .select(  # matches.json ships snake_case
+            gameId="id",
+            dateTime="date_time",
+            homeTeamId=pl.col("home_team").struct.field("id"),
+            homeTeamName=pl.col("home_team").struct.field("name"),
+            awayTeamId=pl.col("away_team").struct.field("id"),
+            awayTeamName=pl.col("away_team").struct.field("name"),
+            homeScore="home_score",
+            awayScore="away_score",
+            competitionId="competition_id",
+            competitionName="competition_name",
+            competitionEditionId="competition_edition_id",
+            seasonId="season_id",
+            season="season",
+            status="status",
+        )
+    )
 
-    rosters = (pl.scan_ndjson([source.meta(g) for g in ids])
-               .unpivot(index="gameId", on=["homeTeam", "awayTeam"],
-                        variable_name="side", value_name="team")
-               .with_columns(side=pl.col("side").str.replace("Team", ""))
-               .unnest("team").explode("players", empty_as_null=False).unnest("players")
-               .select(
-                   gameId=pl.col("gameId"),
-                   side=pl.col("side"),
-                   teamId=pl.col("teamId"),
-                   playerId=pl.col("playerId"),
-                   jersey=pl.col("jersey"),
-                   name=pl.concat_str(["firstName", "lastName"], separator=" "),
-               ))
+    rosters = (
+        pl.scan_ndjson([source.meta(g) for g in ids])
+        .unpivot(
+            index="gameId",
+            on=["homeTeam", "awayTeam"],
+            variable_name="side",
+            value_name="team",
+        )
+        .with_columns(side=pl.col("side").str.replace("Team", ""))
+        .unnest("team")
+        .explode("players", empty_as_null=False)
+        .unnest("players")
+        .select(
+            gameId=pl.col("gameId"),
+            side=pl.col("side"),
+            teamId=pl.col("teamId"),
+            playerId=pl.col("playerId"),
+            jersey=pl.col("jersey"),
+            name=pl.concat_str(["firstName", "lastName"], separator=" "),
+        )
+    )
 
     from_rosters = rosters.select("playerId", "name", tracked=pl.lit(True))
 
-    from_aggs = pl.concat([
-    pl.scan_csv(p, infer_schema_length=None)
-        .select(playerId=pl.col("player_id"), name=pl.col("player_name"),
-                tracked=pl.lit(False))
-        for p in (source.aggregates(k) for k in AGGREGATES)
-    ])
+    from_aggs = pl.concat(
+        [
+            pl.scan_csv(p, infer_schema_length=None).select(
+                playerId=pl.col("player_id"),
+                name=pl.col("player_name"),
+                tracked=pl.lit(False),
+            )
+            for p in (source.aggregates(k) for k in AGGREGATES)
+        ]
+    )
 
     aliases = pl.scan_csv(source.player_aliases()).select(
         playerId=pl.col("player_id"),
@@ -334,27 +451,29 @@ def _convert_meta(source: Source, cache: Cache, ids: list[int]) -> None:
         canonicalName=pl.col("canonical_player_name"),
     )
 
-    players = ( pl.concat([from_rosters, from_aggs])
-                .group_by("playerId").agg(
-                    name=pl.col("name").first(),
-                    tracked=pl.col("tracked").any(),      # True wins, whatever the order
-                )        
-                .join(aliases, on="playerId", how="left")
-                .select(
-                    "playerId",
-                    "tracked",
-                    canonicalId=pl.coalesce("canonicalId", "playerId"),
-                    name=pl.coalesce("canonicalName", "name"),
-                )
-            )
-    
+    players = (
+        pl.concat([from_rosters, from_aggs])
+        .group_by("playerId")
+        .agg(
+            name=pl.col("name").first(),
+            tracked=pl.col("tracked").any(),  # True wins, whatever the order
+        )
+        .join(aliases, on="playerId", how="left")
+        .select(
+            "playerId",
+            "tracked",
+            canonicalId=pl.coalesce("canonicalId", "playerId"),
+            name=pl.coalesce("canonicalName", "name"),
+        )
+    )
+
     _typed_keys(games).write_parquet(cache.games(), compression="zstd")
     _typed_keys(rosters).sink_parquet(cache.rosters(), compression="zstd")
     _typed_keys(players).sink_parquet(cache.players(), compression="zstd")
 
+
 def _convert_aggregates(source: Source, cache: Cache, *, force: bool = False) -> None:
-    """Write the season aggregates (shots, drives, picks) as separate Parquet files.
-    """
+    """Write the season aggregates (shots, drives, picks) as separate Parquet files."""
     for kind in AGGREGATES:
         out = cache.aggregates(kind)
         if not force and not _stale(out, source.aggregates(kind)):
@@ -366,8 +485,10 @@ def _convert_aggregates(source: Source, cache: Cache, *, force: bool = False) ->
 
 def _stale(cache_path: Path, source_path: Path) -> bool:
     """True if the cache file is missing or older than the file it came from."""
-    return (not cache_path.exists()
-            or cache_path.stat().st_mtime < source_path.stat().st_mtime)
+    return (
+        not cache_path.exists()
+        or cache_path.stat().st_mtime < source_path.stat().st_mtime
+    )
 
 
 def _frame_columns(game_id: int) -> dict[str, pl.Expr]:
@@ -375,21 +496,11 @@ def _frame_columns(game_id: int) -> dict[str, pl.Expr]:
     stamped frame facts. Both tracking tables carry them."""
     return {
         "gameId": pl.lit(game_id, dtype=pl.Int32),
-        "period": pl.col("period").cast(pl.Int8),
-        "frameIdx": pl.col("frameIdx").cast(pl.Int32),
+        **{c: pl.col(c) for c in FRAME_COLUMNS},
         "wallClock": pl.col("wallClock").cast(pl.Int32),
         "gameClock": pl.col("gameClock").cast(pl.Float32),
         "shotClock": pl.col("shotClock").cast(pl.Float32),
-        "gameClockStopped": pl.col("gameClockStopped"),
-        "inPlay": pl.col("inPlay"),
-        "offTeamId": pl.col("offTeamId"),
-        "possessionId": pl.col("possessionId"),
-        "chanceId": pl.col("chanceId"),
-        "ballHandlerId": pl.col("ballHandlerId"),
-        "ballDefenderId": pl.col("ballDefenderId"),
-        "ballState": pl.col("ballState"),
     }
-
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -398,11 +509,19 @@ def main(argv: list[str] | None = None) -> int:
 
     from acbkit.paths import DataNotFoundError, cache, source
 
-    parser = argparse.ArgumentParser(description="Convert the ACB open dataset to Parquet.")
-    parser.add_argument("--source", help="opendata-basketball checkout; default: auto-locate")
-    parser.add_argument("--cache", help="cache directory; default: $ACBKIT_CACHE or ./cache")
+    parser = argparse.ArgumentParser(
+        description="Convert the ACB open dataset to Parquet."
+    )
+    parser.add_argument(
+        "--source", help="opendata-basketball checkout; default: auto-locate"
+    )
+    parser.add_argument(
+        "--cache", help="cache directory; default: $ACBKIT_CACHE or ./cache"
+    )
     parser.add_argument("--games", nargs="*", type=int)
-    parser.add_argument("--force", action="store_true", help="rewrite tracking even if fresh")
+    parser.add_argument(
+        "--force", action="store_true", help="rewrite tracking even if fresh"
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -410,9 +529,9 @@ def main(argv: list[str] | None = None) -> int:
     except DataNotFoundError as exc:
         print(f"error: {exc}")
         return 1
-    out = cache(args.cache)
-    convert(src, out, games=args.games, force=args.force)
-    print(out.root)
+    dest = cache(args.cache)
+    convert(src, dest, games=args.games, force=args.force)
+    print(dest.root)
     return 0
 
 

@@ -1,9 +1,8 @@
 """Base class for the models: frames in, a measurement out.
 
 A model is arithmetic over tracking frames plus the parameters that arithmetic
-needs. `Model` holds the frames and, at construction, checks they can carry it —
-so a missing column or an unoriented window fails where the mistake was made,
-not fifty lines into a Voronoi.
+needs. `Model` holds the frames and, at construction, checks the required columns
+are present.
 
 Subclass it, declare the columns you read in `requires`, and put the arithmetic
 in a method. Listing `sign` in `requires` is how a model says it needs
@@ -20,13 +19,31 @@ from typing import ClassVar
 import numpy as np
 import polars as pl
 
-__all__ = ["Model", "ModelError", "ball", "ball_handler", "best_pairing", "viterbi", "window_sum"]
+__all__ = [
+    "IS_ATTACK",
+    "PER_SIDE",
+    "Model",
+    "ModelError",
+    "ball",
+    "ball_handler",
+    "best_pairing",
+    "viterbi",
+    "window_sum",
+]
 
-#: The 120 ways to pair five with five, and as a 25 x 120 matrix of which
+#: Players a side on court.
+PER_SIDE = 5
+#: True on the attacking team's rows.
+IS_ATTACK = pl.col("teamId") == pl.col("offTeamId")
+
+#: The 120 ways to pair one side with the other, and as a 25 x 120 matrix of which
 #: (row, column) cells each pairing uses, so all 120 totals are one matmul.
-_PAIRINGS = np.array(list(permutations(range(5))))
-_PAIRING_CELLS = np.zeros((25, len(_PAIRINGS)))
-_PAIRING_CELLS[np.arange(5) * 5 + _PAIRINGS, np.arange(len(_PAIRINGS))[:, None]] = 1.0
+_PAIRINGS = np.array(list(permutations(range(PER_SIDE))))
+_PAIRING_CELLS = np.zeros((PER_SIDE**2, len(_PAIRINGS)))
+_PAIRING_CELLS[
+    np.arange(PER_SIDE) * PER_SIDE + _PAIRINGS, np.arange(len(_PAIRINGS))[:, None]
+] = 1.0
+
 
 class ModelError(ValueError):
     """These frames cannot carry this model."""
@@ -41,17 +58,15 @@ class Model:
     frames
         Tracking, lazy. Anything from a handle — `game.event_windows`,
         `game.clock_window`, `season.tracked.event_windows` — already arrives
-        oriented and carries every column below.
+        oriented and carries every column a model's `requires` names.
 
     Notes
     -----
     The check is on the **schema**, not the data.
-
     """
 
     frames: pl.LazyFrame = field(repr=False)
 
-    #: Columns the subclass reads. Include `sign` to require oriented frames.
     requires: ClassVar[tuple[str, ...]] = ("gameId", "period", "frameIdx", "playerId")
 
     def __post_init__(self) -> None:
@@ -62,11 +77,13 @@ class Model:
                 f"these frames carry no `sign`, so they have not been oriented. "
                 f"Handle methods orient for you — game.event_windows(...), "
                 f"game.clock_window(...) — or call "
-                f"acbkit.window.orient(frames, game.signs) yourself.")
+                f"acbkit.window.orient(frames, game.signs) yourself."
+            )
         if missing:
             raise ModelError(
                 f"{type(self).__name__} needs {missing}, which these frames do not "
-                f"have. Got: {self.columns}")
+                f"have. Got: {self.columns}"
+            )
 
     @cached_property
     def columns(self) -> list[str]:
@@ -74,18 +91,19 @@ class Model:
         return self.frames.collect_schema().names()
 
     def _cols_required(self, *columns: str, method: str) -> None:
-        """Raise unless the frames carry `columns`, which `method` reads beyond
-        `requires`. `method` names the caller in the error, and is keyword-only so
-        it cannot be mistaken for a column."""
+        """Raise unless the frames carry `columns`, which `method` reads beyond `requires`."""
         if missing := [c for c in columns if c not in self.columns]:
             raise ModelError(
                 f"{method} needs {missing}; tracking from `game.tracking` or "
-                f"`season.tracked.tracking` carries them.")
+                f"`season.tracked.tracking` carries them."
+            )
 
     def _frame_keys(self) -> list[str]:
         """What identifies a frame: `frameIdx` restarts every period of every game,
         and event windows repeat a frame once per event."""
-        return ["gameId", "period", "frameIdx"] + (["eventId"] if "eventId" in self.columns else [])
+        return ["gameId", "period", "frameIdx"] + (
+            ["eventId"] if "eventId" in self.columns else []
+        )
 
     def _group_keys(self) -> list[str]:
         """A frame's keys without `frameIdx`: what a run of frames lives inside."""
@@ -93,8 +111,9 @@ class Model:
 
     def _player_keys(self) -> list[str]:
         """What identifies one player's run of frames."""
-        return ["gameId", "period", "playerId"] + (["eventId"] if "eventId" in self.columns else [])
-
+        return ["gameId", "period", "playerId"] + (
+            ["eventId"] if "eventId" in self.columns else []
+        )
 
 
 def ball_handler(column: str, keys: list[str]) -> pl.Expr:
@@ -103,25 +122,33 @@ def ball_handler(column: str, keys: list[str]) -> pl.Expr:
     A window over `keys`, so apply it while all ten players are in the rows —
     before filtering to one team.
     """
-    return pl.col(column).filter(pl.col("playerId") == pl.col("ballHandlerId")).first().over(keys)
+    return (
+        pl.col(column)
+        .filter(pl.col("playerId") == pl.col("ballHandlerId"))
+        .first()
+        .over(keys)
+    )
 
 
 def ball(keys: list[str]) -> tuple[pl.Expr, pl.Expr]:
     """Where the ball is, `(x, y)`: the handler while someone holds it, else
     SkillCorner's extrapolated ball — the ball is never detected, the handler is.
     A window, as `ball_handler`."""
-    return (pl.coalesce(ball_handler("x", keys), "ballX"),
-            pl.coalesce(ball_handler("y", keys), "ballY"))
+    return (
+        pl.coalesce(ball_handler("x", keys), "ballX"),
+        pl.coalesce(ball_handler("y", keys), "ballY"),
+    )
+
 
 def best_pairing(cost: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The cheapest one-to-one pairing of five rows with five columns.
+    """The cheapest one-to-one pairing of `PER_SIDE` rows with `PER_SIDE` columns.
 
     `cost` is `(..., 5, 5)`; returns the total, `(...)`, and each row's column,
     `(..., 5)`. All 120 pairings at once, as one matrix product against which
     cells each uses: for five, far faster than a Hungarian solve per frame, and
     4x faster than indexing the cells. To maximise, pass `-cost`.
     """
-    totals = cost.reshape(*cost.shape[:-2], 25) @ _PAIRING_CELLS          # ... x 120
+    totals = cost.reshape(*cost.shape[:-2], PER_SIDE**2) @ _PAIRING_CELLS
     best = totals.argmin(-1)
     return np.take_along_axis(totals, best[..., None], -1)[..., 0], _PAIRINGS[best]
 
@@ -138,7 +165,10 @@ def window_sum(values: np.ndarray, group: np.ndarray, window: int) -> np.ndarray
     i = np.arange(n)
     first = np.flatnonzero(np.diff(group, prepend=-1))
     last = np.append(first[1:], n)
-    return cs[np.minimum(last[group], i + window + 1)] - cs[np.maximum(first[group], i - window)]
+    return (
+        cs[np.minimum(last[group], i + window + 1)]
+        - cs[np.maximum(first[group], i - window)]
+    )
 
 
 def viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
@@ -148,6 +178,7 @@ def viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
     each frame; `run` numbers the stretches of frames each chain decodes alone
     (a stoppage restarts it). A chain keeps its state with probability `stay`,
     else moves to any other equally. Returns frames x chains state indices.
+    Needs at least 2 states and fewer than 128 (indices are int8).
     """
     if len(log_e) == 0:
         return np.empty(log_e.shape[:2], dtype=np.int8)
@@ -160,15 +191,15 @@ def viterbi(log_e: np.ndarray, run: np.ndarray, stay: float) -> np.ndarray:
     for t in range(1, length.max()):
         r = np.flatnonzero(length > t)
         i = starts[r] + t
-        d = delta[r]                                               # run x def x att
-        best = d.argmax(2)
-        switch = np.take_along_axis(d, best[:, :, None], 2) + log_switch
-        back[i] = np.where(d + log_stay >= switch, to, best[:, :, None])
-        delta[r] = np.maximum(d + log_stay, switch) + log_e[i]
-    k, out = delta.argmax(2), np.empty(log_e.shape[:2], dtype=np.int8)
+        scores = delta[r]  # run x chain x state
+        best = scores.argmax(2)
+        switch = np.take_along_axis(scores, best[:, :, None], 2) + log_switch
+        back[i] = np.where(scores + log_stay >= switch, to, best[:, :, None])
+        delta[r] = np.maximum(scores + log_stay, switch) + log_e[i]
+    state, out = delta.argmax(2), np.empty(log_e.shape[:2], dtype=np.int8)
     for t in range(length.max() - 1, -1, -1):
         r = np.flatnonzero(length > t)
         i = starts[r] + t
-        out[i] = k[r]
-        k[r] = np.take_along_axis(back[i], k[r][:, :, None], 2)[:, :, 0]
+        out[i] = state[r]
+        state[r] = np.take_along_axis(back[i], state[r][:, :, None], 2)[:, :, 0]
     return out

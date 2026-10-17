@@ -1,13 +1,57 @@
-"""`check_cache` failure paths on a copy of the miniature cache."""
+"""`check_source` and `check_cache` failure paths, on copies of the miniature source and cache."""
 
+import gzip
+import json
 import shutil
 
 import polars as pl
 import pytest
 
-from acbkit.paths import CACHE_VERSION, Cache
-from acbkit.validate import check_cache
+from acbkit.fetch import _pointer
+from acbkit.paths import CACHE_VERSION, Cache, Source
+from acbkit.validate import check_cache, check_source
 from tests.conftest import GAME_IDS
+
+#: An LFS pointer, as a clone without `git lfs pull` leaves in place of a file.
+STUB = ("version https://git-lfs.github.com/spec/v1\n"
+        "oid sha256:" + "ab" * 32 + "\n"
+        "size 1234\n")
+
+
+@pytest.fixture
+def src(mini, tmp_path) -> Source:
+    """A copy to break: `mini` is shared by the whole session."""
+    shutil.copytree(mini.root, tmp_path / "source")
+    return Source(tmp_path / "source")
+
+
+def test_the_mini_source_passes(src):
+    report = check_source(src)
+    assert report.ok, str(report)
+    assert report.games == sorted(GAME_IDS)
+
+
+def test_an_lfs_stub_is_named_with_the_fix(src):
+    src.tracking(GAME_IDS[0]).write_text(STUB)
+    report = check_source(src)
+    assert not report.ok
+    assert str(GAME_IDS[0]) in str(report) and "acbkit.fetch --force" in str(report)
+    assert _pointer(src.tracking(GAME_IDS[0])) == ("ab" * 32, 1234)
+    assert _pointer(src.tracking(GAME_IDS[1])) is None      # the real file is no stub
+
+
+def test_missing_files_are_named(src):
+    src.events(GAME_IDS[1]).unlink()
+    src.player_aliases().unlink()
+    report = str(check_source(src))
+    assert f"events missing for [{GAME_IDS[1]}]" in report
+    assert "player_id_aliases.csv" in report
+
+
+def test_a_changed_frame_format_is_caught_before_converting(src):
+    with gzip.open(src.tracking(GAME_IDS[0]), "wt") as fh:
+        fh.write(json.dumps({"frameIdx": 0, "period": 1}) + "\n")
+    assert "frame missing keys" in str(check_source(src))
 
 
 @pytest.fixture
@@ -75,12 +119,16 @@ def test_a_column_of_the_wrong_type_is_named(cache):
 def test_a_missing_stamped_column_is_named(cache):
     path = cache.tracking(GAME_IDS[0])
     pl.read_parquet(path).drop("guardingId").write_parquet(path)
-    assert check_cache(cache).problems == [f"tracking {GAME_IDS[0]}: columns missing ['guardingId']"]
+    assert check_cache(cache).problems == [
+        f"tracking {GAME_IDS[0]}: columns missing ['guardingId']"
+    ]
 
 
 def test_an_event_column_of_the_wrong_type_is_named(cache):
     path = cache.events("shots")
-    pl.read_parquet(path).with_columns(pl.col("outcome").cast(pl.Int8)).write_parquet(path)
+    pl.read_parquet(path).with_columns(pl.col("outcome").cast(pl.Int8)).write_parquet(
+        path
+    )
     (problem,) = check_cache(cache).problems
     assert problem.startswith("shots: outcome is Int8, expected Boolean")
 
@@ -88,6 +136,6 @@ def test_an_event_column_of_the_wrong_type_is_named(cache):
 def test_a_frame_without_five_a_side_is_reported(cache):
     path = cache.tracking(GAME_IDS[0])
     t = pl.read_parquet(path)
-    t.filter(pl.int_range(pl.len()) != 0).write_parquet(path)         # drop one player-row
+    t.filter(pl.int_range(pl.len()) != 0).write_parquet(path)  # drop one player-row
     (problem,) = check_cache(cache).problems
     assert "1 team-frame(s) without 5 players" in problem

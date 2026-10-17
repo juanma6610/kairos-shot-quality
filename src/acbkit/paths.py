@@ -12,17 +12,25 @@ from pathlib import Path
 
 from platformdirs import user_cache_dir
 
-__all__ = ["AGGREGATES", "CACHE_VERSION", "Cache", "CacheError",
-           "DataNotFoundError", "Source", "cache",
-           "source", "source_candidates"]
+__all__ = [
+    "AGGREGATES",
+    "CACHE_VERSION",
+    "Cache",
+    "CacheError",
+    "DataNotFoundError",
+    "Source",
+    "cache",
+    "source",
+    "source_candidates",
+]
 
 #: Bump when the Parquet schema or its meaning changes; older caches are refused.
-CACHE_VERSION = 11
+CACHE_VERSION = 12
 
 #: The season roll-ups SkillCorner ships, one file each.
 AGGREGATES = ("shots", "drives", "picks")
 
-_SEASON = "20252026"                    # the only season delivered; in both file names
+_SEASON = "20252026"  # the only season delivered; in both file names
 _DIRNAME = "opendata-basketball"
 _ENV_SOURCE, _ENV_CACHE, _APP = "ACBKIT_DATA", "ACBKIT_CACHE", "acbkit"
 
@@ -50,8 +58,12 @@ class Source:
     def _data(self) -> Path:
         return self.root / "data"
 
+    @property
+    def _matches(self) -> Path:
+        return self._data / "matches"
+
     def _game(self, game_id: int) -> Path:
-        return self._data / "matches" / str(game_id)
+        return self._matches / str(game_id)
 
     def tracking(self, game_id: int) -> Path:
         return self._game(game_id) / f"{game_id}_tracking_data.jsonl.gz"
@@ -75,8 +87,13 @@ class Source:
 
     def game_ids(self) -> list[int]:
         """Games present on disk. Reads directory names, not file contents."""
-        d = self._data / "matches"
-        return sorted(int(p.name) for p in d.iterdir() if p.is_dir()) if d.is_dir() else []
+        if not self._matches.is_dir():
+            return []
+        return sorted(
+            int(game_dir.name)
+            for game_dir in self._matches.iterdir()
+            if game_dir.is_dir()
+        )
 
 
 @dataclass(frozen=True)
@@ -131,14 +148,20 @@ class Cache:
         """Event tables present in the cache."""
         return sorted(p.stem for p in (self.root / "events").glob("*.parquet"))
 
+    def version(self) -> int | None:
+        """The version stamped on the cache, None if it has no readable stamp."""
+        try:
+            return int(self.version_file().read_text().strip())
+        except (OSError, ValueError):
+            return None
+
     def require_current(self) -> None:
         """Raise unless the cache exists and matches CACHE_VERSION."""
-        try:
-            found = int(self.version_file().read_text().strip())
-        except (OSError, ValueError):
+        found = self.version()
+        if found is None:
             raise CacheError(
                 f"No usable cache at {self.root}. Run `python -m acbkit.convert`."
-            ) from None
+            )
         if found != CACHE_VERSION:
             raise CacheError(
                 f"Cache at {self.root} is version {found}, need {CACHE_VERSION}. "
@@ -159,11 +182,11 @@ def source_candidates(path: str | os.PathLike[str] | None = None) -> list[Path]:
     ]
 
 
-def source(path=None, *, check: bool = True) -> Source:
+def source(path: str | os.PathLike[str] | None = None) -> Source:
     """Locate a checkout. Raises DataNotFoundError listing what it tried."""
     tried = source_candidates(path)
     for candidate in tried:
-        if not check or (candidate / "data" / "matches").is_dir():
+        if Source(candidate)._matches.is_dir():
             return Source(candidate.resolve())
     raise DataNotFoundError(
         "No opendata-basketball checkout found. Looked in:\n  "

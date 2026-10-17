@@ -1,6 +1,6 @@
 """Cold start: fetch the dataset if it is not on disk, then build the cache.
 
-    uv run python scripts/run_all.py
+uv run python scripts/run_all.py
 """
 
 import logging

@@ -26,16 +26,25 @@ def matched_pairs(game) -> pl.DataFrame:
     frames = game.tracking.filter("inPlay")
     guarding = frames.select(*keys, defenderId="playerId", guardingId="guardingId")
     oriented = orient(frames, game.signs)
-    return (Matchups(oriented)._pressure_pairs()
-            .join(guarding, on=[*keys, "defenderId"])
-            .filter(pl.col("guardingId").is_not_null())
-            .collect())
+    return (
+        Matchups(oriented)
+        ._pressure_pairs()
+        .join(guarding, on=[*keys, "defenderId"])
+        .filter(pl.col("guardingId").is_not_null())
+        .collect()
+    )
 
 
 def main() -> None:
     s = season()
-    pairs = pl.concat([matched_pairs(s.game(g)).filter(pl.col("guardingId") == pl.col("attackerId"))
-                       .select(*PARTS) for g in s.game_ids])
+    pairs = pl.concat(
+        [
+            matched_pairs(s.game(g))
+            .filter(pl.col("guardingId") == pl.col("attackerId"))
+            .select(*PARTS)
+            for g in s.game_ids
+        ]
+    )
     print(f"{pairs.height:,} matched defender-frames")
     print("PRESSURE_HALF = {")
     for c in PARTS:
@@ -45,12 +54,22 @@ def main() -> None:
     agree, n = 0, 0
     for g in s.game_ids:
         frames = orient(s.game(g).tracking.filter("inPlay"), s.game(g).signs)
-        p = (Matchups(frames).pressure()
-             .join(frames.select("gameId", "period", "frameIdx", defenderId="playerId",
-                                 guardingId="guardingId"),
-                   on=["gameId", "period", "frameIdx", "defenderId"])
-             .filter(pl.col("guardingId").is_not_null(), "matched")
-             .collect())
+        p = (
+            Matchups(frames)
+            .pressure()
+            .join(
+                frames.select(
+                    "gameId",
+                    "period",
+                    "frameIdx",
+                    defenderId="playerId",
+                    guardingId="guardingId",
+                ),
+                on=["gameId", "period", "frameIdx", "defenderId"],
+            )
+            .filter(pl.col("guardingId").is_not_null(), "matched")
+            .collect()
+        )
         agree += (p["attackerId"] == p["guardingId"]).sum()
         n += p.height
     print(f"matched attacker == guardingId: {agree / n:.1%} of {n:,} defender-frames")

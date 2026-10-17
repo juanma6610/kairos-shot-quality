@@ -33,7 +33,8 @@ def test_orientation_raises_when_nothing_matches(mini, tmp_path):
     convert(mini, cache)
     # Shift every shot a frame out of alignment: no join partner survives.
     shots = pl.read_parquet(cache.events("shots")).with_columns(
-        startFrame=pl.col("startFrame") + 9999)
+        startFrame=pl.col("startFrame") + 9999
+    )
     shots.write_parquet(cache.events("shots"))
     with pytest.raises(OrientationError):
         build_orientation(cache)

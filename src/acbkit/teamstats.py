@@ -1,7 +1,7 @@
 """Team box scores from the event tables.
 
 `box_score` gives one row per team per game with each count for the team and,
-prefixed ``opp``, for its opponent: defence is the opponent's offence. 
+prefixed ``opp``, for its opponent: defence is the opponent's offence.
 `totals` sums those rows per team over every game in the table, and `ratings`
 turns either into rates. Counts add up and rates do not, so rates over several
 games come from summed counts, never averaged percentages:
@@ -20,8 +20,23 @@ from acbkit.load import Tracked
 __all__ = ["COUNTS", "box_score", "ratings", "totals"]
 
 #: Columns of `box_score`, each also given for the opponent as ``opp`` + name.
-COUNTS = ["poss", "pts", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta",
-          "orb", "drb", "ast", "stl", "blk", "tov", "pf"]
+COUNTS = [
+    "poss",
+    "pts",
+    "fgm",
+    "fga",
+    "fg3m",
+    "fg3a",
+    "ftm",
+    "fta",
+    "orb",
+    "drb",
+    "ast",
+    "stl",
+    "blk",
+    "tov",
+    "pf",
+]
 
 PERIOD_MINUTES = 10
 REGULATION_PERIODS = 4
@@ -57,13 +72,22 @@ def box_score(games: Tracked) -> pl.DataFrame:
     three = pl.col("three")
     parts = [
         _count(possessions, "offTeamId", poss=pl.len()),
-        _count(shots, "offTeamId",
-               fgm=made.sum(), fga=pl.len(),
-               fg3m=(made & three).sum(), fg3a=three.sum(),
-               ast=(made & pl.col("assisted")).sum()),
+        _count(
+            shots,
+            "offTeamId",
+            fgm=made.sum(),
+            fga=pl.len(),
+            fg3m=(made & three).sum(),
+            fg3a=three.sum(),
+            ast=(made & pl.col("assisted")).sum(),
+        ),
         _count(games.events("free_throws"), "offTeamId", ftm=made.sum(), fta=pl.len()),
-        _count(games.events("rebounds"), "teamId",
-               orb=(~pl.col("defensive")).sum(), drb=pl.col("defensive").sum()),
+        _count(
+            games.events("rebounds"),
+            "teamId",
+            orb=(~pl.col("defensive")).sum(),
+            drb=pl.col("defensive").sum(),
+        ),
         _count(turnovers, "offTeamId", tov=pl.len()),
         _count(turnovers, "defTeamId", stl=pl.col("stealerId").is_not_null().sum()),
         _count(games.shots, "defTeamId", blk=pl.col("blocked").sum()),
@@ -74,17 +98,22 @@ def box_score(games: Tracked) -> pl.DataFrame:
     for part in parts[1:]:
         box = box.join(part, on=["gameId", "teamId"], how="left")
     periods = possessions.group_by("gameId").agg(periods=pl.max("period"))
-    box = (box.join(periods, on="gameId")
-              .with_columns(pl.exclude("gameId", "teamId", "poss", "periods").fill_null(0),
-                            minutes=REGULATION_PERIODS * PERIOD_MINUTES
-                            + (pl.col("periods") - REGULATION_PERIODS) * OVERTIME_MINUTES)
-              .with_columns(pts=2 * pl.col("fgm") + pl.col("fg3m") + pl.col("ftm"))
-              .select("gameId", "teamId", "minutes", *COUNTS))
-    opp = box.select("gameId", oppTeamId="teamId",
-                     **{_opp(c): c for c in COUNTS})
-    return (box.join(opp, on="gameId")
-               .filter(pl.col("teamId") != pl.col("oppTeamId"))
-               .sort("gameId", "teamId"))
+    box = (
+        box.join(periods, on="gameId")
+        .with_columns(
+            pl.exclude("gameId", "teamId", "poss", "periods").fill_null(0),
+            minutes=REGULATION_PERIODS * PERIOD_MINUTES
+            + (pl.col("periods") - REGULATION_PERIODS) * OVERTIME_MINUTES,
+        )
+        .with_columns(pts=2 * pl.col("fgm") + pl.col("fg3m") + pl.col("ftm"))
+        .select("gameId", "teamId", "minutes", *COUNTS)
+    )
+    opp = box.select("gameId", oppTeamId="teamId", **{_opp(c): c for c in COUNTS})
+    return (
+        box.join(opp, on="gameId")
+        .filter(pl.col("teamId") != pl.col("oppTeamId"))
+        .sort("gameId", "teamId")
+    )
 
 
 def totals(box: pl.DataFrame) -> pl.DataFrame:
@@ -92,10 +121,16 @@ def totals(box: pl.DataFrame) -> pl.DataFrame:
 
     Opponent counts are summed too, so ``oppPts`` is points allowed over all games.
     """
-    return (box.group_by("teamId")
-               .agg(pl.len().alias("games"), pl.sum("minutes"),
-                    pl.sum(*COUNTS), pl.sum(*map(_opp, COUNTS)))
-               .sort("teamId"))
+    return (
+        box.group_by("teamId")
+        .agg(
+            pl.len().alias("games"),
+            pl.sum("minutes"),
+            pl.sum(*COUNTS),
+            pl.sum(*map(_opp, COUNTS)),
+        )
+        .sort("teamId")
+    )
 
 
 def _opp(name: str) -> str:
@@ -104,6 +139,7 @@ def _opp(name: str) -> str:
 
 def _rates(opp: bool) -> dict[str, pl.Expr]:
     """Shooting and four-factor rates for the team, or for its opponent."""
+
     def c(n: str) -> pl.Expr:
         return pl.col(_opp(n) if opp else n)
 

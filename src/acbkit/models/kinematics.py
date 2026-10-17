@@ -1,5 +1,5 @@
 """Player kinematics: distance covered, velocity and acceleration
-Acceleration/deceleration efforts, change of directions, individualized 
+Acceleration/deceleration efforts, change of directions, individualized
 speed zones, playerLoad2D and per-minute rates.
 References
 ----------
@@ -12,7 +12,7 @@ References
    MinimaxX accelerometers for measuring physical activity in Australian
    football. *International Journal of Sports Physiology and Performance*,
    6(3), 311-321. https://doi.org/10.1123/ijspp.6.3.311
-   """
+"""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from acbkit.window import FPS
 
 __all__ = [
     "ACCELERATION_TIME",
+    "ARRIVAL_STEPS",
     "COD_MIN_SPEED",
     "EFFORT_MIN_FRAMES",
     "EFFORT_THRESHOLD",
@@ -47,88 +48,62 @@ __all__ = [
     "time_to_reach",
 ]
 
-# Chosen by `scripts/sweep_kinematics.py` over all games, by the rules in its
-# docstring; rerun it before changing any of these.
-#: Half-width of the velocity difference: +/-3 frames, a 0.24 s window. Best
-#: agreement with SkillCorner's own `speed` (RMSE 0.040 ft/s, vs 0.089 at k=1).
+# Measured by `scripts/sweep_kinematics.py`, by the rules in its docstring; rerun it
+# before changing these. Evidence in DATA.md.
+#: Half-width of the velocity difference, in frames. Best agreement with
+#: SkillCorner's own `speed`.
 K_VELOCITY = 3
-#: Half-width of the acceleration difference, applied to velocity, so
-#: acceleration spans +/-5 frames of position (0.40 s). The smallest k with at
-#: most 1 frame in 10,000 above 32.8 ft/s^2 (~10 m/s^2, the human ceiling):
-#: 0.89 in 10,000, max 137 ft/s^2. Close to the tolerance, and the share falls
-#: smoothly with k (0.58 at k=3, 0.35 at k=4, max 74) with no knee, so this
-#: follows from that tolerance rather than from the data.
+#: Half-width of the acceleration difference on velocity, in frames. The smallest
+#: that keeps implausible accelerations (above ~10 m/s^2) under 1 in 10,000 frames.
 K_ACCELERATION = 2
 #: Frames with a larger predError, in feet, are masked as well as undetected ones.
-#: Against no threshold it costs 0.25% of frames, cuts implausible accelerations
-#: from 1.51 to 0.89 in 10,000 and the largest from 240 to 137 ft/s^2. Masking on
-#: predError alone, keeping undetected frames, never meets the ceiling above 1.5 ft.
+#: The threshold that keeps the most frames under the same acceleration ceiling.
 MAX_PRED_ERROR = 4.0
 
-# Effort definitions. These are conventions, not measurements; the counts below
-# show what they select across the ten games.
-#: High-intensity threshold on `dSpeed`: 3 m/s^2, in ft/s^2. About the 1st/99th
-#: percentile of `dSpeed` here (-3.6 / +3.8 m/s^2).
+# Effort definitions: conventions, not measurements.
+#: High-intensity threshold on `dSpeed`: 3 m/s^2, in ft/s^2.
 EFFORT_THRESHOLD = 3.0 * FT_PER_M
-#: Shortest effort, in frames: 0.2 s. Drops runs that only flicker across the
-#: threshold — accelerations 23,841 -> 12,816, decelerations 19,850 -> 9,512.
-#: It does not remove spikes: a spike inside a longer effort still sets its
-#: `peak` (35 accelerations peak above 10 m/s^2), so prefer `speedChange`.
+#: Shortest effort, in frames (0.2 s): drops runs that only flicker across the
+#: threshold. It does not remove spikes, so prefer `speedChange` to `peak`.
 EFFORT_MIN_FRAMES = 5
 #: Changes of direction count only above this speed: 1 m/s, in ft/s. Below it the
-#: heading is noise or a pivot on the spot — turn rate p99 is 1,379 deg/s under
-#: 0.5 m/s against 198 at 1-2 m/s. With the same 3 m/s^2 threshold (sideways,
-#: `aPerp`, crosses it on as many frames as `dSpeed`: 3.19 m/s^2 is the matching
-#: percentile), efforts are 21,596 with no floor, 15,104 at 1 m/s, 8,826 at 2 m/s.
+#: heading is noise or a pivot on the spot.
 COD_MIN_SPEED = 1.0 * FT_PER_M
 
-# Individualised speed zones: each player's own mean maximum speed M and the SD
-# of those maxima, zones bounded at M - 3SD, M - 2SD, M - SD and M.
-#: The zones, slowest first. Standing-walking-jogging is everything below M - 3SD:
-#: 94.4% of time for the players with a profile, then 3.2 / 1.6 / 0.61 / 0.24%;
-#: the median player's bounds are 4.45 / 4.96 / 5.47 / 5.99 m/s.
-#: The method resolves the top end of the speed range, not the whole of it.
+# Individualised speed zones (Rojas-Valverde et al. [1]_): each player's mean
+# maximum speed M and the SD of those maxima, zones bounded at M - 3SD, M - 2SD,
+# M - SD and M. The method resolves the top end of the speed range, not all of it.
+#: The zones, slowest first.
 SPEED_ZONES = ("standing-walking-jogging", "low", "moderate", "high", "sprint")
-#: A maximum is the peak of speed averaged over 13 frames (0.52 s), not one frame:
-#: single-frame per-game maxima reach 13.1 m/s, above any human; the 0.52 s peak
-#: tops out at 8.36 m/s and moves the median by 0.05 m/s (6.52 -> 6.47).
+#: A maximum is the peak of speed averaged over this many frames (0.52 s), not one
+#: frame, which tracking spikes push beyond any human.
 PEAK_FRAMES = 13
-#: Maxima are taken per quarter, not per game: 180 of 205 players appear in one
-#: tracked game and none in more than two, so a per-game SD does not exist. A
-#: quarter counts once it has a minute of observed speed; the median player then
-#: has 4 maxima, M 5.99 m/s, within-player SD 0.52 m/s (p10 0.20, p90 0.84).
+#: Observed frames a quarter needs for its maximum to count: a minute. Maxima are
+#: per quarter, not per game, while most players appear in a single tracked game.
 PROFILE_MIN_FRAMES = 60 * FPS
-#: Fewer usable quarters and the SD is not estimated: 24 of 202 players, whose
-#: frames come back with a null zone rather than a borrowed SD.
+#: Fewest usable quarters for an SD; below it a player's zones come back null
+#: rather than borrowing one.
 PROFILE_MIN_QUARTERS = 3
 
 #: Standard gravity in ft/s^2: PlayerLoad counts acceleration in g.
 G = 32.174
 
-# Reach: how long a player needs to get somewhere. Chosen by
+# Reach: how long a player needs to get somewhere. Measured by
 # `scripts/sweep_reach.py`: the model must explain where players really went.
-#: Seconds a player keeps their current velocity before turning toward a target.
-#: The value at which one top speed explains real moves equally at every horizon
-#: from 0.4 to 2 s. The spread is flat, 0.22 m/s from 0.07 to 0.15 s, and the
-#: rule takes the shortest; anywhere in that range the results barely move.
-#: Football's 0.7 s calls every real 0.5 s move impossible.
+#: Seconds a player keeps their current velocity before turning toward a target:
+#: the shortest at which one top speed explains real moves at every horizon.
 REACTION_TIME = 0.07
-#: Speed toward the target after reacting: 5.26 m/s, in ft/s. With REACTION_TIME,
-#: it explains 99% of real moves at every horizon (5.09-5.32 m/s needed); the
-#: model calls the fastest 1% impossible. Below sprint peaks, because it is how
-#: fast players typically get somewhere, not how fast they can run.
+#: Speed toward the target after reacting: 5.26 m/s, in ft/s. Explains 99% of real
+#: moves; how fast players typically get somewhere, not how fast they can run.
 TOP_SPEED = 5.26 * FT_PER_M
-#: PROVISIONAL. Fujimura and Sugihara's time constant, in seconds, for
-#: `arrival_time`: from rest a player reaches 63% of TOP_SPEED in this time,
-#: starting at 3.8 m/s^2. Best held-out log-loss on who passed within 3 ft of a
-#: random point first, 95,109 contests (`scripts/sweep_control.py`). Players
-#: have no reason to go to a random point, so that partly scores where they were
-#: already heading, which favours long time constants. On 629 rebounds, a real
-#: contest, the model beats Spearman's at every value tried, but log-loss is
-#: still falling at 2 s. The motion model is settled; this value is not. Refit
-#: on real contests when there are enough. TOP_SPEED is reused: the fit is
-#: flat in it.
+#: PROVISIONAL. Fujimura and Sugihara's time constant for `arrival_time`, in
+#: seconds: from rest a player reaches 63% of TOP_SPEED in this time. Fitted on
+#: random-point contests (`scripts/sweep_control.py`), which favour long values;
+#: refit on real contests when there are enough.
 ACCELERATION_TIME = 1.4
+#: Bisection steps in `arrival_time`: 10 s / 2^12, 2.4 ms of precision. A
+#: speed/precision trade-off against 16 steps.
+ARRIVAL_STEPS = 12
 
 
 @dataclass(frozen=True)
@@ -170,32 +145,33 @@ class Kinematics(Model):
             flip = [c for c in ("x", "y", "ballX", "ballY") if c in self.columns]
             frames = frames.with_columns(pl.col(flip) * pl.col("sign")).drop("sign")
         keys = self._player_keys()
-        frames = (frames.sort(*keys, "frameIdx")
-                    .with_columns(segment=(pl.col("frameIdx").diff().over(keys) != 1)
-                    .fill_null(True).cum_sum())
-                )
+        frames = frames.sort(*keys, "frameIdx").with_columns(
+            segment=(pl.col("frameIdx").diff().over(keys) != 1)
+            .fill_null(True)
+            .cum_sum()
+        )
         return frames
 
-    def distance(self) -> pl.LazyFrame:
-        """Feet covered by each player in each game.
+    def player_distance(self) -> pl.LazyFrame:
+        """Feet covered by each player in each game: `distance`.
 
         Overlapping event windows count their shared frames once per event.
         """
-        return (
-            self.frames_by_segment
-            .with_columns(
-                step_dist=(pl.col("x").diff() ** 2 + pl.col("y").diff() ** 2).sqrt().over("segment"))
-            .group_by("gameId", "playerId", "teamId")
-            .agg(distance=pl.col("step_dist").sum())
+        return self.frames_by_segment.group_by("gameId", "playerId", "teamId").agg(
+            distance=_step("x", "y").sum()
         )
 
     def team_distance(self) -> pl.LazyFrame:
         """Feet covered by each team in each game."""
-        return self.distance().group_by("gameId", "teamId").agg(pl.col("distance").sum())
+        return (
+            self.player_distance()
+            .group_by("gameId", "teamId")
+            .agg(pl.col("distance").sum())
+        )
 
     def _bad(self) -> pl.Expr:
         """True on frames whose position is too uncertain to differentiate."""
-        bad =  pl.lit(False)
+        bad = pl.lit(False)
         if "isDetected" in self.columns:
             bad = bad | ~pl.col("isDetected")
         if self.max_pred_error is not None and "predError" in self.columns:
@@ -210,10 +186,14 @@ class Kinematics(Model):
         `mask`, frames flagged by `_bad` enter as null. The column itself is left
         untouched.
         """
-        c = pl.when(self._bad()).then(None).otherwise(pl.col(col)) if mask else pl.col(col)
+        c = (
+            pl.when(self._bad()).then(None).otherwise(pl.col(col))
+            if mask
+            else pl.col(col)
+        )
         valid = c.is_null().cast(pl.UInt8).rolling_max(2 * k + 1, center=True) == 0
 
-        dt= (2 * k / FPS)
+        dt = 2 * k / FPS
         diff = (c.shift(-k) - c.shift(k)) / dt
         return pl.when(valid).then(diff).over("segment")
 
@@ -225,10 +205,10 @@ class Kinematics(Model):
         gap is reported as unknown, never bridged. `x` and `y` are returned as
         they came. `trackedSpeed` is the computed one; SkillCorner's `speed` is left alongside.
         """
-        return (self.frames_by_segment
-                .with_columns(vx=self._central("x", self.k_velocity, mask=True),
-                              vy=self._central("y", self.k_velocity, mask=True))
-                .with_columns(trackedSpeed=(pl.col("vx") ** 2 + pl.col("vy") ** 2).sqrt()))
+        return self.frames_by_segment.with_columns(
+            vx=self._central("x", self.k_velocity, mask=True),
+            vy=self._central("y", self.k_velocity, mask=True),
+        ).with_columns(trackedSpeed=_norm(pl.col("vx"), pl.col("vy")))
 
     def acceleration(self) -> pl.LazyFrame:
         """Per-frame acceleration.
@@ -243,29 +223,45 @@ class Kinematics(Model):
 
         `aPerp` is the sideways part, the one that bends the path: positive turning
         left, negative turning right, null when standing still. Use it for changes
-        of direction. The two split `accel`: accel^2 = dSpeed^2 + aPerp^2, to a
-        median 0.05 m/s^2 on the real data.
+        of direction. The two split `accel`: accel^2 = dSpeed^2 + aPerp^2, up to
+        smoothing.
         """
-        return (self.velocity()
-                .with_columns(ax=self._central("vx", self.k_acceleration), ay=self._central("vy", self.k_acceleration),
-                              dSpeed=self._central("trackedSpeed", self.k_acceleration))
-                .with_columns(accel=(pl.col("ax") ** 2 + pl.col("ay") ** 2).sqrt(),
-                              aPerp=pl.when(pl.col("trackedSpeed") > 0).then(
-                                  (pl.col("vx") * pl.col("ay") - pl.col("vy") * pl.col("ax")) / pl.col("trackedSpeed"))))
-
+        return (
+            self.velocity()
+            .with_columns(
+                ax=self._central("vx", self.k_acceleration),
+                ay=self._central("vy", self.k_acceleration),
+                dSpeed=self._central("trackedSpeed", self.k_acceleration),
+            )
+            .with_columns(
+                accel=_norm(pl.col("ax"), pl.col("ay")),
+                aPerp=pl.when(pl.col("trackedSpeed") > 0).then(
+                    (pl.col("vx") * pl.col("ay") - pl.col("vy") * pl.col("ax"))
+                    / pl.col("trackedSpeed")
+                ),
+            )
+        )
 
     def accelerations(self) -> pl.LazyFrame:
         """High-intensity accelerations: `dSpeed` above `effort_threshold` for at
         least `effort_min_frames`. One row per effort, with `speedChange` (ft/s),
         `meanRate` and `peak` (ft/s^2); see `_runs` for the rest."""
-        return _runs(self.acceleration(), pl.col("dSpeed") > self.effort_threshold,
-                     self.effort_min_frames, **_speed_summary())
+        return _runs(
+            self.acceleration(),
+            pl.col("dSpeed") > self.effort_threshold,
+            self.effort_min_frames,
+            **_speed_summary(),
+        )
 
     def decelerations(self) -> pl.LazyFrame:
         """High-intensity decelerations: `dSpeed` below `-effort_threshold` for at
         least `effort_min_frames`. `speedChange`, `meanRate` and `peak` are negative."""
-        return _runs(self.acceleration(), pl.col("dSpeed") < -self.effort_threshold,
-                     self.effort_min_frames, **_speed_summary())
+        return _runs(
+            self.acceleration(),
+            pl.col("dSpeed") < -self.effort_threshold,
+            self.effort_min_frames,
+            **_speed_summary(),
+        )
 
     def changes_of_direction(self) -> pl.LazyFrame:
         """High-intensity changes of direction: sideways acceleration `aPerp` above
@@ -278,13 +274,18 @@ class Kinematics(Model):
         ft/s^2. Prefer `headingChange`: most spikes left in the data are sideways,
         and a sum over the run shrugs them off where `peak` does not.
         """
-        on = ((pl.col("aPerp").abs() > self.effort_threshold) & (pl.col("trackedSpeed") > self.cod_min_speed))
-        omega = pl.col("aPerp") / pl.col("trackedSpeed")              # rad/s
-        return _runs(self.acceleration(), on, self.effort_min_frames,
-                     headingChange=(omega.sum() / FPS).degrees(),
-                     meanRate=pl.col("aPerp").mean(),
-                     peak=_peak("aPerp"))
-
+        on = (pl.col("aPerp").abs() > self.effort_threshold) & (
+            pl.col("trackedSpeed") > self.cod_min_speed
+        )
+        omega = pl.col("aPerp") / pl.col("trackedSpeed")  # rad/s
+        return _runs(
+            self.acceleration(),
+            on,
+            self.effort_min_frames,
+            headingChange=(omega.sum() / FPS).degrees(),
+            meanRate=pl.col("aPerp").mean(),
+            peak=_peak("aPerp"),
+        )
 
     def speed_profile(self) -> pl.DataFrame:
         """Each player's mean maximum speed `M` and its spread `SD`, in ft/s.
@@ -299,17 +300,20 @@ class Kinematics(Model):
         take that window's peak for the player's maximum.
         """
         peak = pl.col("trackedSpeed").rolling_mean(self.peak_frames, center=True)
-        return (self.velocity()
-                .with_columns(_peak=peak.over("segment"))
-                .group_by("gameId", "period", "playerId")
-                .agg(vmax=pl.col("_peak").max(), observed=pl.col("trackedSpeed").count())
-                .filter(pl.col("observed") >= self.profile_min_frames)
-                .group_by("playerId")
-                .agg(quarters=pl.len(), M=pl.col("vmax").mean(), SD=pl.col("vmax").std())
-                .with_columns(SD=pl.when(pl.col("quarters") >= self.profile_min_quarters)
-                                .then("SD"))
-                .sort("playerId")
-                .collect())
+        return (
+            self.velocity()
+            .with_columns(_peak=peak.over("segment"))
+            .group_by("gameId", "period", "playerId")
+            .agg(vmax=pl.col("_peak").max(), observed=pl.col("trackedSpeed").count())
+            .filter(pl.col("observed") >= self.profile_min_frames)
+            .group_by("playerId")
+            .agg(quarters=pl.len(), M=pl.col("vmax").mean(), SD=pl.col("vmax").std())
+            .with_columns(
+                SD=pl.when(pl.col("quarters") >= self.profile_min_quarters).then("SD")
+            )
+            .sort("playerId")
+            .collect()
+        )
 
     def speed_zones(self, profile: pl.DataFrame) -> pl.LazyFrame:
         """Time and distance per individualised speed zone, per player per game.
@@ -321,20 +325,23 @@ class Kinematics(Model):
         no usable profile keeps their time under a null `speedZone`.
         """
         M, SD, v = pl.col("M"), pl.col("SD"), pl.col("trackedSpeed")
-        zone = (pl.when(SD.is_null()).then(None)
-                  .when(v >= M).then(pl.lit(SPEED_ZONES[4]))
-                  .when(v >= M - SD).then(pl.lit(SPEED_ZONES[3]))
-                  .when(v >= M - 2 * SD).then(pl.lit(SPEED_ZONES[2]))
-                  .when(v >= M - 3 * SD).then(pl.lit(SPEED_ZONES[1]))
-                  .otherwise(pl.lit(SPEED_ZONES[0])))
-        return (self.velocity()
-                .filter(v.is_not_null())
-                .join(profile.lazy().select("playerId", "M", "SD"), on="playerId", how="left")
-                .with_columns(speedZone=zone.cast(pl.Enum(SPEED_ZONES)))
-                .group_by("gameId", "playerId", "teamId", "speedZone")
-                .agg(seconds=pl.len() / FPS, distance=v.sum() / FPS)
-                .sort("gameId", "playerId", "speedZone"))
-
+        zone = pl.when(SD.is_null()).then(None)
+        for name, n_sd in zip(
+            SPEED_ZONES[:0:-1], range(4)
+        ):  # sprint from M, high from M - SD, ...
+            zone = zone.when(v >= M - n_sd * SD).then(pl.lit(name))
+        zone = zone.otherwise(pl.lit(SPEED_ZONES[0]))
+        return (
+            self.velocity()
+            .filter(v.is_not_null())
+            .join(
+                profile.lazy().select("playerId", "M", "SD"), on="playerId", how="left"
+            )
+            .with_columns(speedZone=zone.cast(pl.Enum(SPEED_ZONES)))
+            .group_by("gameId", "playerId", "teamId", "speedZone")
+            .agg(seconds=pl.len() / FPS, distance=v.sum() / FPS)
+            .sort("gameId", "playerId", "speedZone")
+        )
 
     def workload_summary(self) -> pl.LazyFrame:
         """Workload per player per game, with rates per playing minute.
@@ -360,39 +367,65 @@ class Kinematics(Model):
         """
         self._cols_required("inPlay", method="workload_summary")
         keys = ["gameId", "playerId", "teamId"]
-        play = pl.col("inPlay")
-        seen = pl.col("observedPlayingMinutes")
+        play, seen = pl.col("inPlay"), pl.col("observedPlayingMinutes")
+        frames_per_minute = FPS * 60.0
+        step, load = pl.col("_step"), pl.col("_load")
 
-        mins_scale = FPS * 60.0
-        load_scale = 1.0 / (G * 100.0)
-
-        per_frame = self.acceleration().with_columns(
-            _step=(pl.col("x").diff() ** 2 + pl.col("y").diff() ** 2).sqrt().over("segment"),
-            _load=((pl.col("ax").diff() ** 2 + pl.col("ay").diff() ** 2).sqrt().over("segment") * load_scale))
-        
-        out = per_frame.group_by(keys).agg(
-            courtMinutes=pl.len() / mins_scale,
-            playingMinutes=play.sum() / mins_scale,
-            observedPlayingMinutes=(play & pl.col("accel").is_not_null()).sum() / mins_scale,
-            distance=pl.col("_step").sum(),
-            playerLoad2D=pl.col("_load").sum(),
-            _playDistance=pl.col("_step").filter(play).sum(),
-            _playLoad=pl.col("_load").filter(play).sum())
-        efforts = {"accelerations": self.accelerations(),
-                   "decelerations": self.decelerations(),
-                   "changesOfDirection": self.changes_of_direction()}
+        out = (
+            self.acceleration()
+            .with_columns(
+                _step=_step("x", "y"), _load=_step("ax", "ay") * (1.0 / (G * 100.0))
+            )
+            .group_by(keys)
+            .agg(
+                courtMinutes=pl.len() / frames_per_minute,
+                playingMinutes=play.sum() / frames_per_minute,
+                observedPlayingMinutes=(play & pl.col("accel").is_not_null()).sum()
+                / frames_per_minute,
+                distance=step.sum(),
+                playerLoad2D=load.sum(),
+                _playDistance=step.filter(play).sum(),
+                _playLoad=load.filter(play).sum(),
+            )
+        )
+        efforts = {
+            "accelerations": self.accelerations(),
+            "decelerations": self.decelerations(),
+            "changesOfDirection": self.changes_of_direction(),
+        }
         for name, runs in efforts.items():
-            effort_agg = runs.group_by(keys).agg(pl.len().alias(name),play.sum().alias(f"_play_{name}"))
-            out = out.join(effort_agg, on=keys, how="left")
+            out = out.join(
+                runs.group_by(keys).agg(
+                    pl.len().alias(name), play.sum().alias(f"_play_{name}")
+                ),
+                on=keys,
+                how="left",
+            )
+        return (
+            out.with_columns(
+                distancePerMin=pl.col("_playDistance") / pl.col("playingMinutes"),
+                playerLoad2DPerMin=pl.col("_playLoad") / seen,
+                **{name: pl.col(name).fill_null(0) for name in efforts},
+                **{
+                    f"{name}PerMin": pl.col(f"_play_{name}").fill_null(0) / seen
+                    for name in efforts
+                },
+            )
+            .drop(pl.selectors.starts_with("_"))
+            .sort(keys)
+        )
 
-        return (out.with_columns(distancePerMin=pl.col("_playDistance") / pl.col("playingMinutes"),
-                                    playerLoad2DPerMin=pl.col("_playLoad") / seen,
-                                    **{name: pl.col(name).fill_null(0) for name in efforts},
-                                    **{f"{name}PerMin": pl.col(f"_play_{name}").fill_null(0) / seen for name in efforts},
-                                )
-                    .drop(pl.selectors.starts_with("_"))
-                    .sort(keys)
-                )
+
+def _norm(a: pl.Expr, b: pl.Expr) -> pl.Expr:
+    """Length of the vector `(a, b)`."""
+    return (a**2 + b**2).sqrt()
+
+
+def _step(a: str, b: str) -> pl.Expr:
+    """How far the point `(a, b)` moved since the previous frame of its segment;
+    null on a segment's first frame."""
+    return _norm(pl.col(a).diff(), pl.col(b).diff()).over("segment")
+
 
 def _peak(col: str) -> pl.Expr:
     """The value of largest magnitude, sign kept."""
@@ -400,13 +433,16 @@ def _peak(col: str) -> pl.Expr:
 
 
 def _speed_summary() -> dict[str, pl.Expr]:
-    return {"speedChange": pl.col("trackedSpeed").last() - pl.col("trackedSpeed").first(),
-            "meanRate": pl.col("dSpeed").mean(),
-            "peak": _peak("dSpeed")}
+    return {
+        "speedChange": pl.col("trackedSpeed").last() - pl.col("trackedSpeed").first(),
+        "meanRate": pl.col("dSpeed").mean(),
+        "peak": _peak("dSpeed"),
+    }
 
 
-def _runs(frames: pl.LazyFrame, on: pl.Expr, min_frames: int,
-          **summary: pl.Expr) -> pl.LazyFrame:
+def _runs(
+    frames: pl.LazyFrame, on: pl.Expr, min_frames: int, **summary: pl.Expr
+) -> pl.LazyFrame:
     """Runs of consecutive frames where `on` holds, one row per run.
 
     A run never crosses a segment, and a null in `on` ends it: an effort that
@@ -422,22 +458,32 @@ def _runs(frames: pl.LazyFrame, on: pl.Expr, min_frames: int,
     as 0.8 s gaining 3.2 m/s, with `meanRate` the true 4 m/s^2.
     """
     names = frames.collect_schema().names()
-    keys = [c for c in ("gameId", "period", "playerId", "teamId", "eventId") if c in names]
-    return (frames
-            .with_columns(_on=on.fill_null(False))
-            .with_columns(_run=(pl.col("_on") != pl.col("_on").shift())
-                                 .fill_null(True).cum_sum().over("segment"))
-            .filter("_on")
-            .group_by("segment", "_run", *keys)
-            .agg(startFrame=pl.col("frameIdx").first(),
-                 endFrame=pl.col("frameIdx").last(),
-                 frames=pl.len(),
-                 **({"inPlay": pl.col("inPlay").first()} if "inPlay" in names else {}),
-                 **summary)
-            .filter(pl.col("frames") >= min_frames)
-            .with_columns(duration=pl.col("frames") / FPS)
-            .drop("segment", "_run")
-            .sort(*keys, "startFrame"))
+    keys = [
+        c for c in ("gameId", "period", "playerId", "teamId", "eventId") if c in names
+    ]
+    return (
+        frames.with_columns(_on=on.fill_null(False))
+        .with_columns(
+            _run=(pl.col("_on") != pl.col("_on").shift())
+            .fill_null(True)
+            .cum_sum()
+            .over("segment")
+        )
+        .filter("_on")
+        .group_by("segment", "_run", *keys)
+        .agg(
+            startFrame=pl.col("frameIdx").first(),
+            endFrame=pl.col("frameIdx").last(),
+            frames=pl.len(),
+            **({"inPlay": pl.col("inPlay").first()} if "inPlay" in names else {}),
+            **summary,
+        )
+        .filter(pl.col("frames") >= min_frames)
+        .with_columns(duration=pl.col("frames") / FPS)
+        .drop("segment", "_run")
+        .sort(*keys, "startFrame")
+    )
+
 
 def oriented_velocity(frames: pl.LazyFrame, keys: list[str]) -> pl.LazyFrame:
     """Oriented frames with `vx`, `vy` added, in ft/s, in the same frame as `x`, `y`.
@@ -452,15 +498,26 @@ def oriented_velocity(frames: pl.LazyFrame, keys: list[str]) -> pl.LazyFrame:
     `keys` identify a frame, as `Model._frame_keys` gives them.
     """
     player = [*keys, "playerId"]
-    unmasked = frames.with_columns(isDetected=pl.lit(True)).drop("predError", strict=False)
+    unmasked = frames.with_columns(isDetected=pl.lit(True)).drop(
+        "predError", strict=False
+    )
     v = Kinematics(unmasked).velocity().select(*player, "vx", "vy")
-    return (frames
-            .join(v, on=player, how="left")
-            .with_columns((pl.col(c) * pl.col("sign")).fill_null(0.0) for c in ("vx", "vy")))
+    return frames.join(v, on=player, how="left").with_columns(
+        (pl.col(c) * pl.col("sign")).fill_null(0.0) for c in ("vx", "vy")
+    )
 
 
-def time_to_reach(x, y, vx, vy, tx, ty, *, reaction: float = REACTION_TIME,
-                  top_speed: float = TOP_SPEED):
+def time_to_reach(
+    x,
+    y,
+    vx,
+    vy,
+    tx,
+    ty,
+    *,
+    reaction: float = REACTION_TIME,
+    top_speed: float = TOP_SPEED,
+):
     """Seconds for a player at `(x, y)`, moving at `(vx, vy)`, to reach `(tx, ty)`.
 
     The player coasts on their current velocity for `reaction` seconds, then runs
@@ -472,8 +529,19 @@ def time_to_reach(x, y, vx, vy, tx, ty, *, reaction: float = REACTION_TIME,
     return reaction + distance(ex, ey, tx, ty) / top_speed
 
 
-def arrival_time(x, y, vx, vy, tx, ty, *, tau: float = ACCELERATION_TIME,
-                 top_speed: float = TOP_SPEED, horizon: float = 10.0) -> np.ndarray:
+def arrival_time(
+    x,
+    y,
+    vx,
+    vy,
+    tx,
+    ty,
+    *,
+    tau: float = ACCELERATION_TIME,
+    top_speed: float = TOP_SPEED,
+    horizon: float = 10.0,
+    steps: int = ARRIVAL_STEPS,
+) -> np.ndarray:
     """Seconds for a player at `(x, y)`, moving at `(vx, vy)`, to reach `(tx, ty)`.
 
     Fujimura and Sugihara's (2005) motion model: the player accelerates toward
@@ -486,12 +554,14 @@ def arrival_time(x, y, vx, vy, tx, ty, *, tau: float = ACCELERATION_TIME,
     Numpy arrays that broadcast, not polars expressions. Targets out of reach
     within `horizon` seconds get `horizon`. Bisection finds *a* crossing, not
     always the first: a point a fast player would run through and overshoot can
-    get the later time, 0.07% of real contests, changing the winner in 0.3%.
+    get the later time; rare, and it seldom changes who arrives first.
     """
-    x, y, vx, vy, tx, ty = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (x, y, vx, vy, tx, ty)))
+    x, y, vx, vy, tx, ty = np.broadcast_arrays(
+        *(np.asarray(a, dtype=float) for a in (x, y, vx, vy, tx, ty))
+    )
     dx, dy = tx - x, ty - y
     lo, hi = np.zeros(dx.shape), np.full(dx.shape, horizon)
-    for _ in range(16):                                     # horizon / 2^16: 1.5e-4 s at 10 s
+    for _ in range(steps):  # horizon / 2^steps
         t = (lo + hi) / 2
         g = tau * (1 - np.exp(-t / tau))
         inside = (dx - vx * g) ** 2 + (dy - vy * g) ** 2 <= (top_speed * (t - g)) ** 2
@@ -503,7 +573,7 @@ def arrival_time(x, y, vx, vy, tx, ty, *, tau: float = ACCELERATION_TIME,
 # TODO
 # Speed profile per game, as the method intends, once players appear in enough
 # tracked games (>= PROFILE_MIN_QUARTERS each): one maximum per game instead of
-# per quarter. Today 180 of 205 players have a single game, so `speed_profile`
+# per quarter. While most players have a single game, `speed_profile`
 # groups by quarter; switch the first `group_by` to ("gameId", "playerId") and
 # raise PROFILE_MIN_FRAMES to a game's worth. Rerun the zone-share integration
 # test afterwards — its numbers will move.

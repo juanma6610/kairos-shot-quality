@@ -31,11 +31,20 @@ class FetchError(RuntimeError):
     """The dataset could not be downloaded."""
 
 
-def _git(*args: str, cwd: Path | None = None, timeout: int = 600) -> subprocess.CompletedProcess:
+def _git(
+    *args: str, cwd: Path | None = None, timeout: int = 600
+) -> subprocess.CompletedProcess:
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
     try:
-        return subprocess.run(["git", *args], cwd=cwd, env=env, timeout=timeout,
-                              capture_output=True, text=True, check=False)
+        return subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     except FileNotFoundError as exc:
         raise FetchError("git is not installed or not on PATH") from exc
     except subprocess.SubprocessError as exc:
@@ -74,7 +83,10 @@ def _download(url: str, dest: Path, size: int, oid: str, retries: int = 3) -> No
         part = dest.with_suffix(dest.suffix + ".part")
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "acbkit"})
-            with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as fh:
+            with (
+                urllib.request.urlopen(request, timeout=60) as response,
+                open(part, "wb") as fh,
+            ):
                 digest = hashlib.sha256()
                 while chunk := response.read(_CHUNK):
                     fh.write(chunk)
@@ -97,8 +109,13 @@ def _download(url: str, dest: Path, size: int, oid: str, retries: int = 3) -> No
             raise FetchError(f"checksum mismatch after {got} bytes")
 
 
-def fetch(dest=None, *, games: list[int] | None = None, verify: bool = True,
-          force: bool = False) -> Source:
+def fetch(
+    dest=None,
+    *,
+    games: list[int] | None = None,
+    verify: bool = True,
+    force: bool = False,
+) -> Source:
     """Download the checkout and return where it landed.
 
     Parameters
@@ -132,11 +149,15 @@ def fetch(dest=None, *, games: list[int] | None = None, verify: bool = True,
     wanted = sorted(set(games) & set(available)) if games else available
 
     # A missing file has no stub to download against, so restore it first.
-    if stale := (wanted if force else [g for g in wanted if not layout.tracking(g).exists()]):
+    if stale := (
+        wanted if force else [g for g in wanted if not layout.tracking(g).exists()]
+    ):
         _restore_stubs(layout, stale)
 
     pending = {g: p for g in wanted if (p := _pointer(layout.tracking(g)))}
-    log.info("%d to download, %d already present", len(pending), len(wanted) - len(pending))
+    log.info(
+        "%d to download, %d already present", len(pending), len(wanted) - len(pending)
+    )
 
     if pending:
         patterns = ",".join(f"data/matches/{g}/*tracking*" for g in pending)
@@ -173,8 +194,9 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        layout = fetch(args.dest, games=args.games, force=args.force,
-                       verify=not args.no_verify)
+        layout = fetch(
+            args.dest, games=args.games, force=args.force, verify=not args.no_verify
+        )
     except FetchError as exc:
         print(f"error: {exc}")
         return 1
@@ -184,5 +206,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-    

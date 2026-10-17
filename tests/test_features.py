@@ -22,6 +22,23 @@ def test_the_table_has_one_row_per_shot_and_the_outcome_only_once(features):
         assert "outcome" not in getattr(features, block).columns
 
 
+def test_a_shot_clock_reset_at_the_release_is_read_on_the_frame_before(features):
+    shots = features.shots.with_columns(
+        shotClock=pl.when(pl.int_range(pl.len()) == 0)
+        .then(24.0)
+        .otherwise(pl.col("shotClock"))
+    )
+    features.__dict__["shots"] = shots  # the first shot's clock was reset as it went up
+    clock = features.tempo["shotClock"]
+    first = shots.row(0, named=True)
+    assert clock[0] == pytest.approx(
+        24.0 - (first["startFrame"] - 1)
+    )  # fixture clock: 24 - frame
+    assert (
+        clock[1:].to_list() == shots["shotClock"][1:].to_list()
+    )  # the rest pass through
+
+
 def test_an_unknown_block_names_the_ones_there_are(features):
     with pytest.raises(ValueError, match="geometry"):
         features.table("geometry", "vibes")
@@ -33,19 +50,24 @@ def test_blocked_is_folded_into_plus(features):
 
 
 def test_release_stops_at_the_release_and_puts_the_shooter_on_the_shot(features):
-    assert features._frames["frameOffset"].max() == 0                   # nothing after release
+    assert features._frames["frameOffset"].max() == 0  # nothing after release
     r = features._players_at_release
-    assert r["frameOffset"].unique().to_list() == [0]                  # nothing after release
-    assert r.group_by("shotId").len()["len"].unique().to_list() == [10]  # every player, once
-    shooter = (r.join(features.shots.select(shotId="id", shooterId="shooterId", location="location"),
-                      on="shotId")
-                .filter(pl.col("playerId") == pl.col("shooterId")))
+    assert r["frameOffset"].unique().to_list() == [0]  # nothing after release
+    assert r.group_by("shotId").len()["len"].unique().to_list() == [
+        10
+    ]  # every player, once
+    shooter = r.join(
+        features.shots.select(shotId="id", shooterId="shooterId", location="location"),
+        on="shotId",
+    ).filter(pl.col("playerId") == pl.col("shooterId"))
     assert np.allclose(shooter["x"], shooter["location"].list.get(0))
     assert np.allclose(shooter["y"], shooter["location"].list.get(1))
 
 
 def test_xy_one_hots_text_and_keeps_games_for_grouping(features):
-    X, y, groups, names = xy(features.table("geometry", "contest"), min_level=1)   # 8 fixture shots
+    X, y, groups, names = xy(
+        features.table("geometry", "contest"), min_level=1
+    )  # 8 fixture shots
     assert X.shape == (features.shots.height, len(names)) and X.dtype == np.float64
     assert {"contestLevel_open", "contestLevel_plus"} <= set(names)
     assert set(np.unique(y)) <= {0, 1}
@@ -62,9 +84,26 @@ def _hand_built(rows) -> pl.DataFrame:
     attacks, player 1 shoots."""
     from acbkit.features import _defence_table
 
-    release = pl.DataFrame([{"shotId": "s", "playerId": p, "teamId": t, "offTeamId": 10, "x": x, "y": y,
-                             "vx": vx, "vy": vy, "ax": ax, "ay": ay} for p, t, x, y, vx, vy, ax, ay in rows])
-    return _defence_table(release, pl.DataFrame({"shotId": ["s"], "shooterId": [1]})).sort("playerId")
+    release = pl.DataFrame(
+        [
+            {
+                "shotId": "s",
+                "playerId": p,
+                "teamId": t,
+                "offTeamId": 10,
+                "x": x,
+                "y": y,
+                "vx": vx,
+                "vy": vy,
+                "ax": ax,
+                "ay": ay,
+            }
+            for p, t, x, y, vx, vy, ax, ay in rows
+        ]
+    )
+    return _defence_table(
+        release, pl.DataFrame({"shotId": ["s"], "shooterId": [1]})
+    ).sort("playerId")
 
 
 def test_defence_measures_each_defender_from_the_shooter_and_the_hoop():
@@ -74,12 +113,18 @@ def test_defence_measures_each_defender_from_the_shooter_and_the_hoop():
     from acbkit.models.kinematics import time_to_reach
 
     hx = FIBA.hoop_x
-    d = _hand_built([(1, 10, hx + 10, 0, 0, 0, 0, 0), (2, 20, hx + 7, 0, 0, 0, 0, 0),
-                     (3, 20, hx + 15, 0, 0, 0, 0, 0), (4, 20, hx + 6, 2, 0, 0, 0, 0),
-                     (5, 20, hx + 30, 20, 0, 0, 0, 0)])
-    assert d["playerId"].to_list() == [2, 3, 4, 5]                      # defenders only
+    d = _hand_built(
+        [
+            (1, 10, hx + 10, 0, 0, 0, 0, 0),
+            (2, 20, hx + 7, 0, 0, 0, 0, 0),
+            (3, 20, hx + 15, 0, 0, 0, 0, 0),
+            (4, 20, hx + 6, 2, 0, 0, 0, 0),
+            (5, 20, hx + 30, 20, 0, 0, 0, 0),
+        ]
+    )
+    assert d["playerId"].to_list() == [2, 3, 4, 5]  # defenders only
     assert d["dist"][:2].to_list() == pytest.approx([3, 5])
-    assert d["angle"][:2].to_list() == pytest.approx([0, 180])          # in front, behind
+    assert d["angle"][:2].to_list() == pytest.approx([0, 180])  # in front, behind
     assert d["hoop"][0] == pytest.approx(7)
     assert d["onTheWay"].to_list() == [True, False, True, False]
     assert d["time"][0] == pytest.approx(time_to_reach(hx + 7, 0, 0, 0, hx + 10, 0))
@@ -91,8 +136,10 @@ def test_defence_carries_the_shooters_motion_and_the_closing_speed():
     from acbkit.court import FIBA
 
     hx = FIBA.hoop_x
-    d = _hand_built([(1, 10, hx + 10, 0, -3, 4, 1, 0), (2, 20, hx + 7, 0, 2, 0, 0, -5)]).row(0, named=True)
-    assert (d["ux"], d["uy"]) == pytest.approx((-1, 0))                # shot line points at the hoop
+    d = _hand_built(
+        [(1, 10, hx + 10, 0, -3, 4, 1, 0), (2, 20, hx + 7, 0, 2, 0, 0, -5)]
+    ).row(0, named=True)
+    assert (d["ux"], d["uy"]) == pytest.approx((-1, 0))  # shot line points at the hoop
     assert (d["svx"], d["svy"], d["sax"]) == pytest.approx((-3, 4, 1))
     assert d["closing"] == pytest.approx(2)
 
@@ -104,11 +151,30 @@ def test_control_around_the_shooter_falls_when_a_defender_stands_on_them():
     from acbkit.features import _control_around
 
     hx = FIBA.hoop_x
-    rows = [("open", 1, 10, hx + 10, 0.0), ("open", 2, 20, hx + 40, 20.0),
-            ("tight", 1, 10, hx + 10, 0.0), ("tight", 2, 20, hx + 11, 0.0)]
-    players = pl.DataFrame([{"shotId": s, "playerId": p, "teamId": t, "offTeamId": 10, "x": x, "y": y,
-                             "vx": 0.0, "vy": 0.0} for s, p, t, x, y in rows])
-    c = _control_around(players, pl.DataFrame({"shotId": ["open", "tight"], "shooterId": [1, 1]}))
+    rows = [
+        ("open", 1, 10, hx + 10, 0.0),
+        ("open", 2, 20, hx + 40, 20.0),
+        ("tight", 1, 10, hx + 10, 0.0),
+        ("tight", 2, 20, hx + 11, 0.0),
+    ]
+    players = pl.DataFrame(
+        [
+            {
+                "shotId": s,
+                "playerId": p,
+                "teamId": t,
+                "offTeamId": 10,
+                "x": x,
+                "y": y,
+                "vx": 0.0,
+                "vy": 0.0,
+            }
+            for s, p, t, x, y in rows
+        ]
+    )
+    c = _control_around(
+        players, pl.DataFrame({"shotId": ["open", "tight"], "shooterId": [1, 1]})
+    )
     space = dict(c.select("shotId", "spaceAround").iter_rows())
     rim = dict(c.select("shotId", "rimControl").iter_rows())
     assert space["open"] > 0.95 and space["tight"] < space["open"] - 0.2
@@ -124,10 +190,63 @@ def test_space_has_one_row_per_shot_on_the_fixture(features):
 def test_xy_pools_text_values_under_the_floor_and_keeps_the_rest():
     from acbkit.features import xy
 
-    table = pl.DataFrame({"shotId": [f"s{i}" for i in range(6)], "gameId": [1, 1, 1, 2, 2, 2],
-                          "outcome": [True, False] * 3,
-                          "coverage": ["over", "over", "over", "ice", "blitz", None]})
+    table = pl.DataFrame(
+        {
+            "shotId": [f"s{i}" for i in range(6)],
+            "gameId": [1, 1, 1, 2, 2, 2],
+            "outcome": [True, False] * 3,
+            "coverage": ["over", "over", "over", "ice", "blitz", None],
+        }
+    )
     _, _, _, names = xy(table, min_level=2)
-    assert names == ["coverage_null", "coverage_over", "coverage_rare"]   # ice, blitz pooled; null kept
+    assert names == [
+        "coverage_null",
+        "coverage_over",
+        "coverage_rare",
+    ]  # ice, blitz pooled; null kept
     _, _, _, names = xy(table, min_level=1)
-    assert "coverage_ice" in names and "coverage_rare" not in names     # enough data: own column
+    assert (
+        "coverage_ice" in names and "coverage_rare" not in names
+    )  # enough data: own column
+
+
+def test_seconds_of_play_leave_stoppages_out():
+    from acbkit.window import FPS
+
+    # Frames 0-99 of one period; the clock stops on frames 40-59. Frames 100-109 are
+    # missing (between court frames), and 110-119 are in play again.
+    frames = [*range(100), *range(110, 120)]
+    ball = pl.DataFrame(
+        {
+            "gameId": 1,
+            "period": 1,
+            "frameIdx": frames,
+            "inPlay": [not 40 <= i < 60 for i in frames],
+        },
+        schema_overrides={"gameId": pl.Int32, "period": pl.Int8, "frameIdx": pl.Int32},
+    )
+    live = pl.col("inPlay").cast(pl.Int32)
+    f = ShotFeatures(handle=None)
+    f.__dict__["_played"] = ball.select(
+        "gameId",
+        "period",
+        "frameIdx",
+        played=(live.cum_sum() - live).over("gameId", "period"),
+    )
+    spans = pl.DataFrame(
+        {
+            "gameId": [1, 1, 1],
+            "period": [1, 1, 1],
+            "start": [10, 30, -50],
+            "end": [30, 115, 20],
+        },
+        schema_overrides={
+            "gameId": pl.Int32,
+            "period": pl.Int8,
+            "start": pl.Int32,
+            "end": pl.Int32,
+        },
+    )
+    out = f._seconds_of_play(spans, "start", "end", "seconds").sort("start")
+    # before tracking: 20 frames | all in play: 20 | 85 frames, 20 stopped, 10 missing: 55
+    assert out["seconds"].to_list() == pytest.approx([20 / FPS, 20 / FPS, 55 / FPS])

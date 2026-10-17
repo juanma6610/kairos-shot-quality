@@ -4,8 +4,8 @@ The only module that draws. `court.py` stays headless so geometry is cheap to
 test; everything matplotlib lives here.
 
 mplbasketball's `fiba` court is already our coordinate system — feet, origin at
-centre court, length along x — so no transform is needed. Its hoop sits 0.015 ft
-from the one fitted from the shot locations, which is below the width of a line.
+centre court, length along x — so no transform is needed. Its hoop agrees with
+the one fitted from the shot locations to well under the width of a line.
 
 Nothing here computes: the functions take frames a caller has already filtered
 and put them on an axes.
@@ -20,7 +20,16 @@ import polars as pl
 from matplotlib.axes import Axes
 from mplbasketball import Court as _MplCourt
 
-__all__ = ["centroid", "control", "court", "hull", "shot_chart", "snapshot", "trajectories", "voronoi"]
+__all__ = [
+    "centroid",
+    "control",
+    "court",
+    "hull",
+    "shot_chart",
+    "snapshot",
+    "trajectories",
+    "voronoi",
+]
 
 #: Holds no state and reads nothing: court parameters only.
 _FIBA = _MplCourt(court_type="fiba", origin="center", units="ft")
@@ -81,12 +90,20 @@ def shot_chart(shots: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Ax
     style = {"s": 24, "alpha": 0.8} | kwargs
     for made, marker, color in ((True, "o", "#1a7f37"), (False, "x", "#b3261e")):
         hit = located.filter(pl.col("outcome") == made)
-        ax.scatter(hit["x"], hit["y"], marker=marker, color=color,
-                   label="made" if made else "missed", **style)
+        ax.scatter(
+            hit["x"],
+            hit["y"],
+            marker=marker,
+            color=color,
+            label="made" if made else "missed",
+            **style,
+        )
     return ax
 
 
-def snapshot(frame: pl.DataFrame, ax: Axes | None = None, *, jerseys: bool = True) -> Axes:
+def snapshot(
+    frame: pl.DataFrame, ax: Axes | None = None, *, jerseys: bool = True
+) -> Axes:
     """Draw one tracking frame: ten players by side, the ball if it is attached.
 
     Parameters
@@ -107,20 +124,42 @@ def snapshot(frame: pl.DataFrame, ax: Axes | None = None, *, jerseys: bool = Tru
     if spanned != 1:
         raise ValueError(
             f"snapshot draws one frame, got {spanned}. Pick one first, e.g. "
-            f'frames.filter(pl.col("frameIdx") == shot["startFrame"]).')
+            f'frames.filter(pl.col("frameIdx") == shot["startFrame"]).'
+        )
     if ax is None:
         ax = court()
     for side, rows in frame.group_by("side"):
-        ax.scatter(rows["x"], rows["y"], s=120, zorder=3,
-                   color=_SIDE_COLOR.get(str(side[0]), "grey"), label=str(side[0]))
+        ax.scatter(
+            rows["x"],
+            rows["y"],
+            s=120,
+            zorder=3,
+            color=_SIDE_COLOR.get(str(side[0]), "grey"),
+            label=str(side[0]),
+        )
     if jerseys:
         for row in frame.iter_rows(named=True):
-            ax.annotate(row["jersey"], (row["x"], row["y"]), ha="center", va="center",
-                        fontsize=5, color="white", zorder=4)
+            ax.annotate(
+                row["jersey"],
+                (row["x"], row["y"]),
+                ha="center",
+                va="center",
+                fontsize=5,
+                color="white",
+                zorder=4,
+            )
     if "ballX" in frame.columns:
         ball = frame.row(0, named=True)
-        ax.scatter(ball["ballX"], ball["ballY"], s=40, zorder=5,
-                   color="#f0a30a", edgecolor="black", linewidth=0.3, label="ball")
+        ax.scatter(
+            ball["ballX"],
+            ball["ballY"],
+            s=40,
+            zorder=5,
+            color="#f0a30a",
+            edgecolor="black",
+            linewidth=0.3,
+            label="ball",
+        )
     return ax
 
 
@@ -141,14 +180,23 @@ def trajectories(frames: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) ->
     if ax is None:
         ax = court()
     style = {"linewidth": 1.2, "alpha": 0.9, "zorder": 3} | kwargs
-    for _, path in frames.sort("period", "frameIdx").group_by("playerId", maintain_order=True):
+    for _, path in frames.sort("period", "frameIdx").group_by(
+        "playerId", maintain_order=True
+    ):
         color = _team_color(path.row(0, named=True))
         ax.plot(path["x"], path["y"], color=color, **style)
         ax.scatter(path["x"][-1], path["y"][-1], s=40, color=color, zorder=4)
     if "ballX" in frames.columns:
         ball = frames.unique(["period", "frameIdx"]).sort("period", "frameIdx")
-        ax.plot(ball["ballX"], ball["ballY"], color="#f0a30a", linestyle="--",
-                linewidth=1.0, zorder=5, label="ball")
+        ax.plot(
+            ball["ballX"],
+            ball["ballY"],
+            color="#f0a30a",
+            linestyle="--",
+            linewidth=1.0,
+            zorder=5,
+            label="ball",
+        )
     return ax
 
 
@@ -184,9 +232,19 @@ def centroid(centroids: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> 
     """
     if ax is None:
         ax = court()
-    style = {"s": 90, "marker": "X", "zorder": 4, "edgecolor": "black", "linewidth": 0.5} | kwargs
-    ax.scatter(centroids["centroidX"], centroids["centroidY"],
-               color=[_team_color(r) for r in centroids.iter_rows(named=True)], **style)
+    style = {
+        "s": 90,
+        "marker": "X",
+        "zorder": 4,
+        "edgecolor": "black",
+        "linewidth": 0.5,
+    } | kwargs
+    ax.scatter(
+        centroids["centroidX"],
+        centroids["centroidY"],
+        color=[_team_color(r) for r in centroids.iter_rows(named=True)],
+        **style,
+    )
     return ax
 
 
@@ -203,7 +261,12 @@ def voronoi(cells: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axes:
     """
     if ax is None:
         ax = court()
-    style = {"alpha": 0.25, "zorder": 1, "edgecolor": "white", "linewidth": 0.8} | kwargs
+    style = {
+        "alpha": 0.25,
+        "zorder": 1,
+        "edgecolor": "white",
+        "linewidth": 0.8,
+    } | kwargs
     for row in cells.drop_nulls("cellX").iter_rows(named=True):
         ax.fill(row["cellX"], row["cellY"], facecolor=_team_color(row), **style)
     return ax
@@ -225,9 +288,19 @@ def control(surface: pl.DataFrame, ax: Axes | None = None, **kwargs: Any) -> Axe
         ax = court()
     grid = surface.sort("gridY", "gridX")
     xs, ys = grid["gridX"].unique(), grid["gridY"].unique()
-    dx, dy = (xs.max() - xs.min()) / (len(xs) - 1) / 2, (ys.max() - ys.min()) / (len(ys) - 1) / 2
-    style = {"cmap": "RdBu_r", "vmin": 0.0, "vmax": 1.0, "alpha": 0.5, "zorder": 0,
-             "origin": "lower", "interpolation": "bilinear",
-             "extent": (xs.min() - dx, xs.max() + dx, ys.min() - dy, ys.max() + dy)} | kwargs
+    dx, dy = (
+        (xs.max() - xs.min()) / (len(xs) - 1) / 2,
+        (ys.max() - ys.min()) / (len(ys) - 1) / 2,
+    )
+    style = {
+        "cmap": "RdBu_r",
+        "vmin": 0.0,
+        "vmax": 1.0,
+        "alpha": 0.5,
+        "zorder": 0,
+        "origin": "lower",
+        "interpolation": "bilinear",
+        "extent": (xs.min() - dx, xs.max() + dx, ys.min() - dy, ys.max() + dy),
+    } | kwargs
     ax.imshow(grid["pAttack"].to_numpy().reshape(len(ys), len(xs)), **style)
     return ax

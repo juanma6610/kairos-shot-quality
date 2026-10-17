@@ -20,19 +20,25 @@ from acbkit.window import orient
 OUT = files("acbkit.models") / "expected_pressure.csv"
 #: Cells with less play than this are left out, so `gravity` is null there rather
 #: than measured against a handful of frames: 5 s. Drops 9 of 195 cells, 257 of
-#: 1,873,800 attacker-frames, nearly all with the ball in the backcourt.
+#: 1,880,505 attacker-frames, nearly all with the ball in the backcourt.
 MIN_FRAMES = 125
 
 
 def main() -> None:
     s = season()
     # One game at a time: all ten at once hold 25 pressure rows per frame in memory.
-    drawn = pl.concat([Matchups(orient(s.game(g).tracking, s.game(g).signs))._drawn_pressure()
-                       for g in s.game_ids])
-    expected = (drawn.group_by("attackerZone", "ballZone", "onBall")
-                .agg(expectedPressure=pl.col("drawn").mean(), frames=pl.len())
-                .filter(pl.col("frames") >= MIN_FRAMES)
-                .sort("attackerZone", "ballZone", "onBall"))
+    drawn = pl.concat(
+        [
+            Matchups(orient(s.game(g).tracking, s.game(g).signs))._drawn_pressure()
+            for g in s.game_ids
+        ]
+    )
+    expected = (
+        drawn.group_by("attackerZone", "ballZone", "onBall")
+        .agg(expectedPressure=pl.col("drawn").mean(), frames=pl.len())
+        .filter(pl.col("frames") >= MIN_FRAMES)
+        .sort("attackerZone", "ballZone", "onBall")
+    )
     expected.write_csv(OUT, float_precision=4)
     print(f"{expected.height} cells over {drawn.height:,} attacker-frames -> {OUT}")
     print(expected["frames"].describe())

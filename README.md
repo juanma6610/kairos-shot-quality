@@ -1,3 +1,24 @@
+## Vision of the project??
+acbkit is a library inspired by the various open-source resources football analytics has (Kloppy, floodlight, socceraction, DataBallPy) to turn tracking and event data into valuable insights.
+
+The goal of the library is to be a provider-agnostic tool to preprocess, clean, standardize tracking and event data for basketball and provide modelling tools and stats to analyze and extract actionable decisions.
+
+Tools:
+- Preprocess tracking data with Polars
+- Models: spatial, control, kinematics, matchups, playbook
+- Extract features from tracking data to power xFG, EPV etc..
+- Visualization
+
+On top of the following library (taking into account the low data sample) I have built 
+Shot quality model: 67 features that mirror SkillCorners shot quality to 0.7 R^2. Which provides us with the following metrics:
+  - Points Over Expectation: find tough shot makers and players that fumble high quality shots
+  - Hot hand:
+  - Value-weighted court control
+EPV:
+
+
+
+
 acbkit turns SkillCorners bball open data into tidy quryable tables, to be able to analyze it efficiently
 
 **Units:** all outputs are in feet (ft, ft/s, ft/s², ft²), as SkillCorner delivers

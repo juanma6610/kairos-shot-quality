@@ -55,20 +55,29 @@ def test_a_kinematic_model_does_not_need_orienting(game):
 
 def test_the_check_reads_no_rows(game):
     """Schema only. A model over pooled tracking must cost what one game costs."""
-    frames = game.tracking.filter(pl.col("period") == 99)   # matches nothing
+    frames = game.tracking.filter(pl.col("period") == 99)  # matches nothing
     assert Pace(frames).columns == Pace(game.tracking).columns
 
 
 def test_the_ball_is_the_handler_while_held_else_the_extrapolated_ball():
     keys = ["gameId", "period", "frameIdx"]
-    f = pl.DataFrame({"gameId": [1] * 4, "period": [1] * 4, "frameIdx": [0, 0, 1, 1],
-                      "playerId": [7, 8, 7, 8], "teamId": [10, 20, 10, 20],
-                      "x": [-30.0, -20.0, -31.0, -21.0], "y": [5.0, 6.0, 5.0, 6.0],
-                      "ballHandlerId": [7, 7, None, None],
-                      "ballX": [-29.0, -29.0, -25.0, -25.0], "ballY": [4.0, 4.0, 0.0, 0.0]})
+    f = pl.DataFrame(
+        {
+            "gameId": [1] * 4,
+            "period": [1] * 4,
+            "frameIdx": [0, 0, 1, 1],
+            "playerId": [7, 8, 7, 8],
+            "teamId": [10, 20, 10, 20],
+            "x": [-30.0, -20.0, -31.0, -21.0],
+            "y": [5.0, 6.0, 5.0, 6.0],
+            "ballHandlerId": [7, 7, None, None],
+            "ballX": [-29.0, -29.0, -25.0, -25.0],
+            "ballY": [4.0, 4.0, 0.0, 0.0],
+        }
+    )
     bx, by = ball(keys)
     out = f.with_columns(bx=bx, by=by, team=ball_handler("teamId", keys))
-    assert out["bx"].to_list() == [-30.0, -30.0, -25.0, -25.0]       # handler, then the ball
+    assert out["bx"].to_list() == [-30.0, -30.0, -25.0, -25.0]  # handler, then the ball
     assert out["by"].to_list() == [5.0, 5.0, 0.0, 0.0]
     assert out["team"].to_list() == [10, 10, None, None]
 
@@ -79,7 +88,7 @@ def test_best_pairing_finds_the_cheapest_of_the_120():
 
     from acbkit.models.model import best_pairing
 
-    cost = np.random.default_rng(0).random((50, 3, 5, 5))      # any leading shape
+    cost = np.random.default_rng(0).random((50, 3, 5, 5))  # any leading shape
     total, pairing = best_pairing(cost)
     assert total.shape == (50, 3) and pairing.shape == (50, 3, 5)
     for f in range(50):
@@ -94,7 +103,7 @@ def test_window_sum_never_crosses_a_group():
 
     from acbkit.models.model import window_sum
 
-    values = np.arange(1, 7)                      # 1..6
+    values = np.arange(1, 7)  # 1..6
     group = np.array([0, 0, 0, 1, 1, 1])
     assert window_sum(values, group, 1).tolist() == [3, 6, 5, 9, 15, 11]
     assert window_sum(values, group, 0).tolist() == values.tolist()
@@ -105,8 +114,12 @@ def test_viterbi_holds_through_a_blip_and_takes_a_lasting_change():
 
     from acbkit.models.model import viterbi
 
-    best = np.array([0] * 20 + [1] * 2 + [0] * 20 + [2] * 20)          # the state the evidence favours
-    log_e = np.where(np.arange(3) == best[:, None], 0.0, -1.0)[:, None]   # frames x 1 chain x 3 states
+    best = np.array(
+        [0] * 20 + [1] * 2 + [0] * 20 + [2] * 20
+    )  # the state the evidence favours
+    log_e = np.where(np.arange(3) == best[:, None], 0.0, -1.0)[
+        :, None
+    ]  # frames x 1 chain x 3 states
     out = viterbi(log_e, np.zeros(len(best), dtype=int), stay=0.99)[:, 0]
     assert out.tolist() == [0] * 42 + [2] * 20
     assert viterbi(log_e[:0], np.zeros(0, dtype=int), stay=0.99).shape == (0, 1)

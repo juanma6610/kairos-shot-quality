@@ -1,7 +1,7 @@
 [project]
-name = "skillcorner"
+name = "acbkit"
 version = "0.1.0"
-description = "ACB kit to analyze data"
+description = "Tidy, queryable tables and basketball models from SkillCorner's Liga ACB open tracking data"
 readme = "README.md"
 authors = [
     { name = "juanma", email = "juanmaoliver7@gmail.com" }
@@ -14,19 +14,18 @@ dependencies = [
     "numpy>=1.26.4",
     "platformdirs>=4.3.6",
     "polars>=1.44.2",
-    "pyarrow>=25.0.1",
-    "scikit-learn>=1.9.0",
     "scipy>=1.17.1",
 ]
-
-[tool.uv.build-backend]
-module-name = "acbkit"
 
 [build-system]
 requires = ["uv_build>=0.12.11,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+# The analysis (notebooks, scripts) uses scikit-learn; the library never imports it.
+analysis = [
+    "scikit-learn>=1.9.0",
+]
 dev = [
     "jupyterlab>=4.6.3",
     "nbstripout>=0.9.1",
@@ -36,9 +35,13 @@ dev = [
 
 
 
+[tool.uv]
+default-groups = ["dev", "analysis"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers -m 'not dataset'"
 markers = [
     "integration: needs the real SkillCorner dataset on disk",
+    "dataset: pins this dataset's own numbers (DATA.md); run with -m dataset",
 ]

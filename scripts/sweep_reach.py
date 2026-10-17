@@ -21,18 +21,27 @@ from acbkit.load import season
 from acbkit.models.kinematics import Kinematics
 
 HORIZONS = (0.4, 0.6, 1.0, 1.5, 2.0)
-REACTIONS = (0.0, 0.05,0.06,0.07,0.08,0.09, 0.1,0.11, 0.15, 0.2, 0.25, 0.3)
+REACTIONS = (0.0, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.15, 0.2, 0.25, 0.3)
 
 
 def main() -> None:
-    v = (Kinematics(season().tracked.tracking).velocity()
-         .select("segment", "x", "y", "vx", "vy").collect())
+    v = (
+        Kinematics(season().tracked.tracking)
+        .velocity()
+        .select("segment", "x", "y", "vx", "vy")
+        .collect()
+    )
     moves = {}
     for h in HORIZONS:
         n = round(h * 25)
-        p = (v.with_columns(fx=pl.col("x").shift(-n).over("segment"),
-                            fy=pl.col("y").shift(-n).over("segment"))
-              .drop_nulls(["vx", "fx"]).sample(400_000, seed=1))
+        p = (
+            v.with_columns(
+                fx=pl.col("x").shift(-n).over("segment"),
+                fy=pl.col("y").shift(-n).over("segment"),
+            )
+            .drop_nulls(["vx", "fx"])
+            .sample(400_000, seed=1)
+        )
         moves[h] = [p[c].to_numpy() for c in ("x", "y", "vx", "vy", "fx", "fy")]
     rows = []
     for tr in REACTIONS:
@@ -40,8 +49,14 @@ def main() -> None:
         for h, (x, y, vx, vy, fx, fy) in moves.items():
             run = np.hypot(fx - (x + vx * tr), fy - (y + vy * tr)) / (h - tr)
             need.append(np.quantile(run, 0.99) / FT_PER_M)
-        rows.append({"reaction": tr, **{f"{h}s": round(q, 2) for h, q in zip(HORIZONS, need)},
-                     "spread": round(max(need) - min(need), 2), "speed": round(float(np.median(need)), 2)})
+        rows.append(
+            {
+                "reaction": tr,
+                **{f"{h}s": round(q, 2) for h, q in zip(HORIZONS, need)},
+                "spread": round(max(need) - min(need), 2),
+                "speed": round(float(np.median(need)), 2),
+            }
+        )
     table = pl.DataFrame(rows)
     pl.Config.set_tbl_cols(20)
     print(table)

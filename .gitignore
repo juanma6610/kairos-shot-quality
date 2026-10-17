@@ -5,14 +5,10 @@ cache/
 
 TODO.md
 CLAUDE.md
-ideas.md
-learn.md
-figures/
-retrieval.md
-retrieval_development.md
-scratch.py
-src/acbkit/models/modelList.md
 
+figures/
+docs/
+epv/ ##
 
 # Python-generated files
 __pycache__/
@@ -24,3 +20,7 @@ wheels/
 
 # Virtual environments
 .venv
+scratch/
+
+# EPV prototype for now leave out 
+epv/

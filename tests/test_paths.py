@@ -20,7 +20,7 @@ def test_source_paths_are_built_not_read(tmp_path):
     assert src.events(114086).name == "114086_dynamic_events.json"
     assert src.meta(114086).name == "114086_game_data.json"
     assert src.tracking(114086).parent == tmp_path / "data" / "matches" / "114086"
-    assert not tmp_path.joinpath("data").exists()      # nothing was created
+    assert not tmp_path.joinpath("data").exists()  # nothing was created
 
 
 def test_aggregates_filename_matches_the_dataset(tmp_path):
@@ -37,7 +37,7 @@ def test_game_ids_reads_directory_names(tmp_path):
     for name in ("114099", "114086", "not-a-game"):
         (tmp_path / "data" / "matches" / name).mkdir(parents=True)
     (tmp_path / "data" / "matches" / "114086" / "file.json").touch()
-    with pytest.raises(ValueError):                    # 'not-a-game' is not an int
+    with pytest.raises(ValueError):  # 'not-a-game' is not an int
         Source(tmp_path).game_ids()
 
 
@@ -84,7 +84,7 @@ def test_require_current_accepts_a_matching_version(tmp_path):
     c = Cache(tmp_path)
     c.ensure()
     c.version_file().write_text(str(CACHE_VERSION))
-    c.require_current()                                 # does not raise
+    c.require_current()  # does not raise
 
 
 def test_source_candidates_prefers_the_explicit_path(tmp_path):

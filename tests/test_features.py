@@ -144,6 +144,20 @@ def test_defence_carries_the_shooters_motion_and_the_closing_speed():
     assert d["closing"] == pytest.approx(2)
 
 
+def test_drift_is_signed_toward_the_shooters_own_left():
+    """Facing the hoop along -x, the shooter's left is +y (SkillCorner: attacking, a
+    team's left is +y): moving +y drifts left, moving -y right, by the same amount."""
+    from acbkit.court import FIBA
+    from acbkit.features import _motion
+
+    hx = FIBA.hoop_x
+    defender = (2, 20, hx + 7, 0, 0, 0, 0, 0)
+    left = _motion(_hand_built([(1, 10, hx + 10, 0, 0, 4, 0, 0), defender])).row(0, named=True)
+    right = _motion(_hand_built([(1, 10, hx + 10, 0, 0, -4, 0, 0), defender])).row(0, named=True)
+    assert left["shooterDrift"] == pytest.approx(4) and right["shooterDrift"] == pytest.approx(-4)
+    assert left["shooterAcross"] == right["shooterAcross"] == pytest.approx(4)
+
+
 def test_control_around_the_shooter_falls_when_a_defender_stands_on_them():
     """Two shots from the same spot 10 ft out, standing still: in one the only
     defender is far away, in the other he stands a foot from the shooter."""

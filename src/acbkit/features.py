@@ -378,7 +378,9 @@ class ShotFeatures:
         In ft/s and ft/s^2, split along the shot line (shooter
         to hoop: positive toward the hoop) and across it (unsigned): the
         shooter's `shooterAlong`, `shooterAcross`, `shooterAccelAlong`,
-        `shooterAccelAcross`; the closest defender's `closestAlong`,
+        `shooterAccelAcross`, and `shooterDrift`, `shooterAcross` signed: positive
+        drifting to the shooter's own left as they face the hoop, negative to their
+        right (attacking, a team's left is +y); the closest defender's `closestAlong`,
         `closestAcross`, `closestAccelAlong`, `closestAccelAcross`; and
         `closingSpeed`, how fast that defender closes on the shooter (positive
         approaching). Velocity and acceleration are `_players_at_release`'s, both ending at
@@ -872,7 +874,9 @@ def _motion(defence: pl.DataFrame) -> pl.DataFrame:
     `_defence_table` (see `ShotFeatures.kinematics`)."""
     ux, uy = pl.col("ux"), pl.col("uy")
     along = lambda a, b: pl.col(a) * ux + pl.col(b) * uy
-    across = lambda a, b: (pl.col(a) * uy - pl.col(b) * ux).abs()
+    # Toward the shooter's left: facing the hoop along (ux, uy), their left is (uy, -ux).
+    drift = lambda a, b: pl.col(a) * uy - pl.col(b) * ux
+    across = lambda a, b: drift(a, b).abs()
     return (
         defence.sort("dist")
         .group_by("shotId")
@@ -881,6 +885,7 @@ def _motion(defence: pl.DataFrame) -> pl.DataFrame:
             "shotId",
             shooterAlong=along("svx", "svy"),
             shooterAcross=across("svx", "svy"),
+            shooterDrift=drift("svx", "svy"),
             shooterAccelAlong=along("sax", "say"),
             shooterAccelAcross=across("sax", "say"),
             closestAlong=along("vx", "vy"),

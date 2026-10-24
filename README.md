@@ -6,7 +6,7 @@ The goal of the library is to be a provider-agnostic tool to preprocess, clean, 
 Tools:
 - Preprocess tracking data with Polars
 - Models: spatial, control, kinematics, matchups, playbook
-- Extract features from tracking data to power xFG, EPV etc..
+- Extract features from tracking data to power xFG, EPV etc.. tabular models and DL as well
 - Visualization
 
 On top of the following library (taking into account the low data sample) I have built 

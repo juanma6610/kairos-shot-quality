@@ -818,3 +818,23 @@ def test_the_timeline_fixes_the_markings_that_point_minutes_away(real_cache):
         .height
         == 0
     )
+
+
+def test_shot_sequences_agree_with_the_shot_features_at_the_release(shot_features):
+    """One row per shot, in order; slot 0 is the shooter, with the same velocity
+    `ShotFeatures` computes: the same backward-looking difference, built two ways."""
+    import numpy as np
+
+    from acbkit.sequences import to_sequences
+
+    seq = to_sequences(shot_features.handle, shot_features.shots, actor="shooterId", before=2.0)
+    assert seq.event_ids.tolist() == shot_features.shots["id"].to_list()
+    assert seq.mask[:, -1].all()
+    shooter = (shot_features._defence.group_by("shotId").agg(pl.col("svx", "svy", "sx", "sy").first())
+               .join(pl.DataFrame({"shotId": seq.event_ids, "i": np.arange(len(seq.event_ids))}), on="shotId")
+               .sort("i"))
+    assert shooter.height == len(seq.event_ids)
+    np.testing.assert_allclose(seq.X[:, -1, 0, :2], shooter.select("sx", "sy").to_numpy(), atol=1e-4)
+    moving = shooter["svx"].to_numpy() != 0          # ShotFeatures fills a missing velocity with 0
+    np.testing.assert_allclose(seq.X[moving, -1, 0, 3:5], shooter.filter(moving).select("svx", "svy").to_numpy(),
+                               atol=1e-4)

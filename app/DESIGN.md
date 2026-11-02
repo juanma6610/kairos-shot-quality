@@ -134,14 +134,16 @@ reads to `cache/app/`, once, from `acbkit`:
 
 | file | one row per | columns |
 |---|---|---|
-| `shots.parquet` | field-goal attempt with a location | `shotId`, `gameId`, `period`, `startFrame`, `gameClock`, `possessionId`, `chanceId`, `offTeamId`, `defTeamId`, `shooterId`, `shooterName`, `x`, `y`, `zone`, `three`, `outcome`, `points`, `shotQuality`, `xfg`, `shotClock`, `closestDefId`, `closestDefTime`, `pressureMax`, `inPlay` |
-| `typicals.parquet` | zone | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `quality` |
-| `timeline.parquet` | event | `Tracked.timeline` plus `label` (pick: location and coverage; drive: end type; pass: complete) |
-| `possessions.parquet` | possession | keys, `offTeamId`, `startFrame`, `endFrame`, `phases` (list of `(startFrame, phase)`), `alignments` (list of `(startFrame, endFrame, alignment)`), `actions` (list) |
-| `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `period`, `frameIdx`, `gameClock`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballHandlerId`, oriented |
-| `release/{gameId}.parquet` | player per shot | the ten players at the release with `vx`, `vy`, `timeToReach` to the shooter, and a `control` list column: `p_attack` on the 13 × 13 ft disc around the shooter |
-| `games.parquet` | game | `games.parquet` from the cache plus team names and the per-quarter quality line |
-| `similar.parquet` | set | `setId`, the five nearest `setId`s and distances, from `set_distances` |
+| `games.parquet`, `teams.parquet` | game, team | `games.parquet` from the cache; `teamId`, `name` |
+| `shots.parquet` | field-goal attempt with a location | `shotId`, `gameId`, `period`, `startFrame`, `gameClock`, `possessionId`, `chanceId`, `offTeamId`, `defTeamId`, `shooterId`, `shooterName`, `x`, `y`, `zone`, `three`, `outcome`, `points`, `shotType`, `contestLevel`, `shotQuality`, `xfg`, `shotClock`, `inPlay`, `closestDist`, `closestDefId`, `closestDefTime`, `pressureMax` |
+| `typicals.parquet` | zone, plus `all` | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `shotQuality`, `xfg`, `pooled` |
+| `quarters.parquet` | team per game per period | `taken`, `takenShots`, `allowed`, `allowedShots`, `typical` |
+| `timeline.parquet` | event | `Tracked.timeline` plus `playerName` and `label` (pick: location and coverage; drive: end type; pass: complete; shot: result) |
+| `possessions.parquet` | possession | keys, `offTeamId`, `startFrame`, `endFrame`, `phases` (list of `(startFrame, endFrame, phase)`), `alignments` (list of `(setId, startFrame, endFrame, alignment)`), `actions` (list of `(setId, frameIdx, action)`) |
+| `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented |
+| `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach` |
+| `control.parquet` | shot | `discX`, `discY`, `pAttack`: `p_attack` on the 1 ft points within 6 ft of the shooter |
+| `similar.parquet` | set per neighbour | `setId`, `possessionId`, `rank`, `otherId`, `otherPossessionId`, `distance`, the five nearest by `set_distances` |
 
 **xFG is out of fold.** `xfg` is the exp2 gradient-boosting mimic of `shotQuality`
 on every `ShotFeatures` block, predicted leave-one-game-out, so a game's numbers

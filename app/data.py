@@ -23,7 +23,16 @@ def app_dir() -> Path:
 
 def missing() -> list[str]:
     """The tables the views need that are not on disk."""
-    needed = ("games", "teams", "shots", "typicals", "quarters")
+    needed = (
+        "games",
+        "teams",
+        "players",
+        "shots",
+        "typicals",
+        "quarters",
+        "release",
+        "control",
+    )
     return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
 
 

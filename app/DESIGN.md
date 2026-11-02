@@ -135,6 +135,7 @@ reads to `cache/app/`, once, from `acbkit`:
 | file | one row per | columns |
 |---|---|---|
 | `games.parquet`, `teams.parquet` | game, team | `games.parquet` from the cache; `teamId`, `name` |
+| `players.parquet` | player per game | the rosters: `gameId`, `teamId`, `playerId`, `jersey`, `name` |
 | `shots.parquet` | field-goal attempt with a location | `shotId`, `gameId`, `period`, `startFrame`, `gameClock`, `possessionId`, `chanceId`, `offTeamId`, `defTeamId`, `shooterId`, `shooterName`, `x`, `y`, `zone`, `three`, `outcome`, `points`, `shotType`, `contestLevel`, `shotQuality`, `xfg`, `shotClock`, `inPlay`, `closestDist`, `closestDefId`, `closestDefTime`, `pressureMax` |
 | `typicals.parquet` | zone, plus `all` | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `shotQuality`, `xfg`, `pooled` |
 | `quarters.parquet` | team per game per period | `taken`, `takenShots`, `allowed`, `allowedShots`, `typical` |

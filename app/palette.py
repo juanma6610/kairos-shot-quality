@@ -56,6 +56,13 @@ def quality_colors(values, lo: float, hi: float) -> list[str]:
     return out
 
 
+#: Who arrives first, 0 the defence to 1 the attack: the two team hues with a
+#: neutral midpoint, for the control disc.
+CONTROL_SCALE = [[0.0, DEFENCE], [0.5, "#f0efec"], [1.0, ATTACK]]
+#: Dimmed players and trails: the team hue at reduced opacity.
+ATTACK_DIM = "rgba(42, 120, 214, 0.35)"
+DEFENCE_DIM = "rgba(235, 104, 52, 0.35)"
+
 #: Court lines: recessive, one shade darker than the grid.
 COURT_LINE = "#b5b3ab"
 COURT_LINE_WIDTH = 1.5

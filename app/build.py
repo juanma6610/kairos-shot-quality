@@ -195,6 +195,21 @@ class Build:
             .sort("teamId")
         )
 
+    def players_by_game(self) -> pl.DataFrame:
+        """The rosters: one row per player per game, `gameId`, `teamId`, `playerId`,
+        `jersey`, `name`, so a court can label every player."""
+        return (
+            pl.read_parquet(self.season.cache.rosters())
+            .select(
+                "gameId",
+                "teamId",
+                "playerId",
+                jersey=pl.col("jersey").cast(pl.String),
+                name="name",
+            )
+            .sort("gameId", "teamId", "playerId")
+        )
+
     # ------------------------------------------------------------------ shots
 
     def shots(self) -> pl.DataFrame:
@@ -603,6 +618,7 @@ class Build:
 TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "games": Build.games,
     "teams": Build.teams,
+    "players": Build.players_by_game,
     "shots": Build.shots,
     "typicals": Build.typicals,
     "quarters": Build.quarters,

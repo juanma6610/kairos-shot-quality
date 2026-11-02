@@ -26,6 +26,10 @@ build-backend = "uv_build"
 analysis = [
     "scikit-learn>=1.9.0",
 ]
+app = [
+    "plotly>=5.24",
+    "streamlit>=1.40",
+]
 dev = [
     "jupyterlab>=4.6.3",
     "nbstripout>=0.9.1",
@@ -37,6 +41,9 @@ dev = [
 
 [tool.uv]
 default-groups = ["dev", "analysis"]
+# mplbasketball 1.0.1 caps numpy below 2 although it only draws with matplotlib;
+# Streamlit's pyarrow needs numpy 2. The library suite passes on numpy 2.
+override-dependencies = ["numpy>=1.26.4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

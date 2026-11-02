@@ -1,0 +1,52 @@
+"""The tables `app/build.py` wrote, read once per process and cached.
+
+Where: `$ACBKIT_APP_DIR`, else `<acbkit cache>/app`. Every loader returns a
+polars `DataFrame`; views filter what they need.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import polars as pl
+import streamlit as st
+
+from acbkit.paths import cache as locate_cache
+
+
+def app_dir() -> Path:
+    if env := os.environ.get("ACBKIT_APP_DIR"):
+        return Path(env).expanduser()
+    return locate_cache().root / "app"
+
+
+def missing() -> list[str]:
+    """The tables the views need that are not on disk."""
+    needed = ("games", "teams", "shots", "typicals", "quarters")
+    return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
+
+
+@st.cache_data(show_spinner=False)
+def table(name: str) -> pl.DataFrame:
+    return pl.read_parquet(app_dir() / f"{name}.parquet")
+
+
+@st.cache_data(show_spinner=False)
+def frames(game_id: int) -> pl.DataFrame:
+    return pl.read_parquet(app_dir() / "frames" / f"{game_id}.parquet")
+
+
+def team_name(team_id: int) -> str:
+    teams = table("teams")
+    hit = teams.filter(pl.col("teamId") == team_id)
+    return hit["name"][0] if hit.height else str(team_id)
+
+
+def game_label(row: dict) -> str:
+    """`Home 81–76 Away · 2025-10-11` for a `games` row."""
+    date = str(row.get("dateTime", ""))[:10]
+    return (
+        f"{row['homeTeamName']} {row['homeScore']}–{row['awayScore']} "
+        f"{row['awayTeamName']} · {date}"
+    )

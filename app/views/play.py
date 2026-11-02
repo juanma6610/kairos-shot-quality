@@ -178,7 +178,12 @@ def replay(frames: pl.DataFrame, poss: dict) -> go.Figure:
                     showlegend=False,
                 )
             )
-            handler = (side["playerId"] == head["ballHandlerId"]).to_numpy()
+            # Null while the ball is in the air: nobody is ringed.
+            handler = (
+                np.zeros(side.height, dtype=bool)
+                if head["ballHandlerId"] is None
+                else (side["playerId"] == head["ballHandlerId"]).to_numpy()
+            )
             traces.append(
                 go.Scatter(
                     x=side["x"],

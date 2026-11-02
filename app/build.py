@@ -429,7 +429,14 @@ class Build:
         A list is null where the possession has nothing of that kind: no in-play
         frames, no half-court set, no action.
         """
-        poss = self.handle.events("possessions").select(
+        table = self.handle.events("possessions")
+        optional = [
+            c
+            for c in ("startGameClock", "endGameClock", "ptsScored")
+            if c in table.columns
+        ]
+        poss = table.select(
+            *optional,
             possessionId="id",
             gameId="gameId",
             period="period",

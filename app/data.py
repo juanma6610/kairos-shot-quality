@@ -39,6 +39,28 @@ def missing() -> list[str]:
     return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
 
 
+#: Columns a view reads that an older `app/build.py` did not write: a table on
+#: disk without them was built before the view and needs `--force`.
+_REQUIRED = {
+    "chances": ("chanceId", "defTeamId", "startGameClock", "points"),
+    "similar": ("chanceId", "otherChanceId"),
+    "shots": ("xfg", "closestDefTime", "chanceId"),
+    "players": ("jersey",),
+}
+
+
+def stale() -> dict[str, list[str]]:
+    """Tables on disk that lack a column a view reads, with those columns."""
+    out = {}
+    for table, columns in _REQUIRED.items():
+        path = app_dir() / f"{table}.parquet"
+        if path.exists():
+            have = set(pl.read_parquet_schema(path))
+            if gone := [c for c in columns if c not in have]:
+                out[table] = gone
+    return out
+
+
 # `cache_resource`, not `cache_data`: the tables are read-only, and `cache_data`
 # would unpickle a copy of a game's frames on every call.
 @st.cache_resource(show_spinner=False)

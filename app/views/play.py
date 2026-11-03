@@ -2,11 +2,12 @@
 
 The unit is SkillCorner's *chance*, the play a coach means: it ends at the shot
 or turnover, and a putback starts a new one. (A possession survives an
-offensive rebound, so it can hold two plays.) The chance replayed on the full
-court, played and scrubbed in the browser; below it a static timeline of its
-events, phase and alignment; beside it labels, not numbers: the alignment the
-set settled into, the actions in order with each pick's coverage, the result.
-Then the plays most like it, each a click away.
+offensive rebound, so it can hold two plays.) One figure: the chance replayed
+on the full court, and under it a strip in seconds of the play with its events,
+phase and alignment, a cursor on the strip moving with the replay, and the
+play, pause and slider controls on the strip's own axis, so at any moment the
+phase, the event and the alignment are read together. Beside it labels, not
+numbers; then the plays most like it, each a click away.
 """
 
 from __future__ import annotations
@@ -27,16 +28,21 @@ TRAIL_SECONDS = 1.0
 _PLAYBACK_HZ = 12.5
 _TRACKING_HZ = 25
 MARKER, BALL = 14, 9
+#: Where the strip's x axis starts, as a share of the figure's width: the lane
+#: names and the play and pause buttons sit in the gap to its left.
+_STRIP_LEFT = 0.17
+#: The strip's lanes on its y axis.
+_LANE_EVENTS, _LANE_PHASE, _LANE_ALIGN = 2.55, 1.5, 0.5
 
 #: Timeline events: the actions an offence runs, labelled; the outcomes, marked;
 #: the rest (passes, closeouts, free throws) as quiet dots.
 _ACTIONS = ("pick", "handoff", "off_ball_screen", "drive", "post", "isolation")
 _OUTCOMES = ("shot", "turnover", "foul", "rebound", "timeout")
 _PRETTY = {"off_ball_screen": "screen", "free_throw": "free throw"}
-#: Phases, in order, each a step of one gray ramp: later is darker.
+#: Phases, in order, each a step of one ramp: later is lighter on the dark surface.
 _PHASES = ("transition", "advance", "set", "late", "finish")
-_PHASE_FILL = ["#f0efec", "#e1e0d9", "#d2d1c9", "#c3c2b7", "#aeaca4"]
-_ALIGNED, _UNSTRUCTURED = "rgba(42, 120, 214, 0.18)", "#f0efec"
+_PHASE_FILL = ["#262930", "#2e323a", "#373c45", "#414751", "#4b525d"]
+_ALIGNED, _UNSTRUCTURED = "rgba(57, 135, 229, 0.28)", "#2e323a"
 
 
 def render(s: nav.State) -> None:
@@ -68,15 +74,9 @@ def render(s: nav.State) -> None:
     events = _events(chance)
     c_court, c_panel = st.columns([3, 1])
     with c_court:
-        if frames.is_empty():
-            st.info("No tracking in play for this play.")
-        else:
-            st.plotly_chart(
-                replay(frames), config={"displayModeBar": False}, width="stretch"
-            )
-        key = f"timeline-{chance['chanceId']}-{st.session_state.get('nonce', 0)}"
+        key = f"replay-{chance['chanceId']}-{st.session_state.get('nonce', 0)}"
         event = st.plotly_chart(
-            timeline(chance, events),
+            replay(frames, chance, events),
             on_select="rerun",
             selection_mode="points",
             key=key,
@@ -92,9 +92,10 @@ def render(s: nav.State) -> None:
                 team=chance["offTeamId"],
             )
         st.caption(
-            "Play, pause and drag the slider to scrub. Below: the events of the play in "
-            "seconds of play; click a shot to open it. Phase and alignment are read from "
-            "positions alone."
+            "Play, pause and drag the slider to scrub; the cursor on the strip shows where "
+            "the replay is. The strip: the play's events in seconds of play, its phase and "
+            "its alignment, read from positions alone. Click a shot to open it."
+            + ("" if frames.height else " No tracking in play for this play.")
         )
     with c_panel:
         _panel(chance, events)
@@ -136,15 +137,141 @@ def _events(chance: dict) -> pl.DataFrame:
     )
 
 
-# --------------------------------------------------------------------- replay
+# --------------------------------------------------------------------- figure
 
 
-def replay(frames: pl.DataFrame) -> go.Figure:
-    """The play as an animation: ten players, the ball, one-second trails, the
-    ball handler ringed, the clock above. Frames are built as plain dicts, not
-    Plotly objects, which is what makes a few hundred of them quick; nothing in
-    a frame touches the layout, so the browser need not redraw it."""
+def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figure:
+    """The court above, the strip below, one figure.
+
+    Each animation frame replaces the first five traces: the two teams' trails,
+    the players and the ball, the clock, and the cursor on the strip. The strip's
+    own marks are static traces after those. Frames are plain dicts, not Plotly
+    objects, which is what makes a few hundred of them quick, and nothing in a
+    frame touches the layout, so the browser need not redraw it.
+    """
     fig = court.full_court()
+    fig.update_xaxes(domain=[0.0, 1.0])
+    fig.update_yaxes(
+        domain=[0.28, 1.0],
+        range=[-FIBA.y_limit - court.PAD, FIBA.y_limit + court.PAD + 1.0],
+    )
+    length = (chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ
+    fig.update_layout(
+        xaxis2={
+            "domain": [_STRIP_LEFT, 1.0],
+            "anchor": "y2",
+            "range": [-0.3, max(length, 1.0) + 1.2],
+            "ticksuffix": " s",
+            "showgrid": False,
+            "linecolor": palette.AXIS,
+            "fixedrange": True,
+            "zeroline": False,
+            "tickfont": {"size": 10, "color": palette.INK_SECONDARY},
+        },
+        yaxis2={
+            "domain": [0.0, 0.24],
+            "anchor": "x2",
+            "range": [0.0, 3.4],
+            "tickvals": [_LANE_ALIGN, _LANE_PHASE, _LANE_EVENTS],
+            "ticktext": ["alignment", "phase", "events"],
+            "showgrid": False,
+            "fixedrange": True,
+            "zeroline": False,
+            "tickfont": {"size": 11, "color": palette.INK_SECONDARY},
+        },
+        height=680,
+        margin={"l": 0, "r": 8, "t": 0, "b": 70},
+    )
+
+    steps = _steps(frames, chance["startFrame"])
+    if steps:
+        fig.add_traces(steps[0]["data"])
+    else:  # nothing to replay: the strip alone, with an empty cursor
+        fig.add_traces(
+            [
+                _trail([], [], palette.ATTACK_DIM),
+                _trail([], [], palette.DEFENCE_DIM),
+                _cursor(None),
+                _cursor(None),
+                _cursor(None),
+            ]
+        )
+    _strip(fig, chance, events)
+
+    if steps:
+        fig.update(frames=[{k: v for k, v in f.items() if k != "label"} for f in steps])
+        still = {
+            "frame": {"duration": 0, "redraw": False},
+            "mode": "immediate",
+            "transition": {"duration": 0},
+        }
+        labels = [f["label"] for f in steps]
+        fig.update_layout(
+            updatemenus=[
+                {
+                    "type": "buttons",
+                    "showactive": False,
+                    "x": 0.0,
+                    "y": -0.015,
+                    "xanchor": "left",
+                    "yanchor": "top",
+                    "direction": "left",
+                    "pad": {"r": 6, "t": 0},
+                    "bgcolor": palette.SURFACE,
+                    "bordercolor": palette.AXIS,
+                    "font": {"color": palette.INK, "family": palette.FONT, "size": 12},
+                    "buttons": [
+                        {
+                            "label": "▶",
+                            "method": "animate",
+                            "args": [
+                                None,
+                                {
+                                    "frame": {"duration": FRAME_MS, "redraw": False},
+                                    "fromcurrent": True,
+                                    "transition": {"duration": 0},
+                                },
+                            ],
+                        },
+                        {"label": "❚❚", "method": "animate", "args": [[None], still]},
+                    ],
+                }
+            ],
+            sliders=[
+                {
+                    "x": _STRIP_LEFT,
+                    "y": -0.015,
+                    "len": 1.0 - _STRIP_LEFT,
+                    "xanchor": "left",
+                    "yanchor": "top",
+                    "pad": {"t": 0, "b": 0},
+                    "currentvalue": {"visible": False},
+                    "tickcolor": palette.AXIS,
+                    "bordercolor": palette.AXIS,
+                    "bgcolor": palette.GRID,
+                    "activebgcolor": palette.US,
+                    "minorticklen": 0,
+                    "ticklen": 0,
+                    "font": {"size": 10, "color": palette.INK_SECONDARY},
+                    "steps": [
+                        {
+                            "method": "animate",
+                            "label": lab if i % max(1, len(labels) // 8) == 0 else "",
+                            "args": [[str(i)], still],
+                        }
+                        for i, lab in enumerate(labels)
+                    ],
+                }
+            ],
+        )
+    return fig
+
+
+def _steps(frames: pl.DataFrame, start_frame: int) -> list[dict]:
+    """One Plotly frame per playback step, as dicts: trails, players and ball,
+    the clock, and the strip cursor; plus the step's clock `label`."""
+    if frames.is_empty():
+        return []
     trail_n = round(TRAIL_SECONDS * _PLAYBACK_HZ)
     idx = frames["frameIdx"].to_numpy()
     starts = np.flatnonzero(np.diff(idx, prepend=-1))
@@ -163,14 +290,14 @@ def replay(frames: pl.DataFrame) -> go.Figure:
             "shotClock",
             "period",
             "ballHandlerId",
+            "frameIdx",
         )
     }
-    jersey = frames["jersey"].to_list()
-    name = frames["name"].to_list()
+    jersey, name = frames["jersey"].to_list(), frames["name"].to_list()
     clock_at = (0.0, FIBA.y_limit + 1.2)  # above the court, inside its padding
 
     history: dict[int, list[tuple[float, float]]] = {}
-    plotly_frames, labels = [], []
+    out = []
     for a, b in zip(starts, ends, strict=True):
         pid, x, y, attack = (cols[c][a:b] for c in ("playerId", "x", "y", "attack"))
         trails = {True: ([], []), False: ([], [])}
@@ -191,10 +318,11 @@ def replay(frames: pl.DataFrame) -> go.Figure:
             if shot_clock is not None and not np.isnan(shot_clock)
             else ""
         )
-        labels.append(label)
-        plotly_frames.append(
+        out.append(
             {
-                "name": str(len(plotly_frames)),
+                "name": str(len(out)),
+                "label": label,
+                "traces": [0, 1, 2, 3, 4],
                 "data": [
                     _trail(*trails[True], palette.ATTACK_DIM),
                     _trail(*trails[False], palette.DEFENCE_DIM),
@@ -217,7 +345,7 @@ def replay(frames: pl.DataFrame) -> go.Figure:
                             + [palette.BALL],
                             "line": {
                                 "width": [3 if r else 1 for r in ringed] + [1],
-                                "color": [palette.BALL] * (b - a) + [palette.INK],
+                                "color": [palette.BALL] * (b - a) + [palette.PAGE],
                             },
                         },
                         "customdata": [
@@ -234,87 +362,19 @@ def replay(frames: pl.DataFrame) -> go.Figure:
                         "x": [clock_at[0]],
                         "y": [clock_at[1]],
                         "text": [caption],
+                        "hoverinfo": "skip",
+                        "showlegend": False,
                         "textfont": {
                             "size": 13,
                             "color": palette.INK_SECONDARY,
                             "family": palette.FONT,
                         },
-                        "hoverinfo": "skip",
-                        "showlegend": False,
                     },
+                    _cursor((int(cols["frameIdx"][a]) - start_frame) / _TRACKING_HZ),
                 ],
             }
         )
-
-    fig.add_traces(plotly_frames[0]["data"])
-    fig.update(frames=plotly_frames)
-    still = {
-        "frame": {"duration": 0, "redraw": False},
-        "mode": "immediate",
-        "transition": {"duration": 0},
-    }
-    fig.update_layout(
-        height=470,
-        updatemenus=[
-            {
-                "type": "buttons",
-                "showactive": False,
-                "x": 0.0,
-                "y": -0.04,
-                "xanchor": "left",
-                "yanchor": "top",
-                "direction": "left",
-                "pad": {"r": 10, "t": 0},
-                "bgcolor": palette.SURFACE,
-                "bordercolor": palette.AXIS,
-                "font": {"color": palette.INK, "family": palette.FONT},
-                "buttons": [
-                    {
-                        "label": "▶ play",
-                        "method": "animate",
-                        "args": [
-                            None,
-                            {
-                                "frame": {"duration": FRAME_MS, "redraw": False},
-                                "fromcurrent": True,
-                                "transition": {"duration": 0},
-                            },
-                        ],
-                    },
-                    {"label": "❚❚ pause", "method": "animate", "args": [[None], still]},
-                ],
-            }
-        ],
-        sliders=[
-            {
-                "x": 0.18,
-                "y": -0.04,
-                "len": 0.82,
-                "xanchor": "left",
-                "yanchor": "top",
-                "pad": {"t": 0, "b": 0},
-                "currentvalue": {"visible": False},
-                "tickcolor": palette.AXIS,
-                "bordercolor": palette.AXIS,
-                "bgcolor": palette.GRID,
-                "activebgcolor": palette.US,
-                "minorticklen": 0,
-                "ticklen": 0,
-                "font": {"size": 10, "color": palette.INK_SECONDARY},
-                "steps": [
-                    {
-                        "method": "animate",
-                        "label": lab if i % max(1, len(labels) // 8) == 0 else "",
-                        "args": [[str(i)], still],
-                    }
-                    for i, lab in enumerate(labels)
-                ],
-            }
-        ],
-        margin={"l": 0, "r": 0, "t": 0, "b": 60},
-    )
-    fig.update_yaxes(range=[-FIBA.y_limit - court.PAD, FIBA.y_limit + court.PAD + 1.0])
-    return fig
+    return out
 
 
 def _trail(xs: list, ys: list, color: str) -> dict:
@@ -329,13 +389,25 @@ def _trail(xs: list, ys: list, color: str) -> dict:
     }
 
 
-# ------------------------------------------------------------------- timeline
+def _cursor(seconds: float | None) -> dict:
+    """The replay's position on the strip: a vertical line, or nothing."""
+    xs = [seconds, seconds] if seconds is not None else []
+    return {
+        "type": "scatter",
+        "mode": "lines",
+        "x": xs,
+        "y": [0.0, 3.4] if xs else [],
+        "xaxis": "x2",
+        "yaxis": "y2",
+        "line": {"width": 2, "color": palette.INK},
+        "hoverinfo": "skip",
+        "showlegend": False,
+    }
 
 
-def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
-    """Three lanes in seconds of the play: events, phase, alignment."""
-    length = (chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ
-    fig = go.Figure()
+def _strip(fig: go.Figure, chance: dict, events: pl.DataFrame) -> None:
+    """The strip's static marks: phase and alignment bands as shapes, events as
+    traces, all on the second axes."""
 
     def band(y0: float, y1: float, spans, fill, label):
         for span in spans or []:
@@ -343,6 +415,8 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
             x1 = (span["endFrame"] - chance["startFrame"] + 1) / _TRACKING_HZ
             fig.add_shape(
                 type="rect",
+                xref="x2",
+                yref="y2",
                 x0=x0,
                 x1=x1,
                 y0=y0,
@@ -352,6 +426,8 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
                 layer="below",
             )
             fig.add_annotation(
+                xref="x2",
+                yref="y2",
                 x=(x0 + x1) / 2,
                 y=(y0 + y1) / 2,
                 text=label(span),
@@ -362,8 +438,8 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
             )
 
     band(
-        1.1,
-        1.9,
+        _LANE_PHASE - 0.4,
+        _LANE_PHASE + 0.4,
         chance.get("phases"),
         lambda p: (
             _PHASE_FILL[_PHASES.index(p["phase"])]
@@ -373,8 +449,8 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
         lambda p: p["phase"],
     )
     band(
-        0.1,
-        0.9,
+        _LANE_ALIGN - 0.4,
+        _LANE_ALIGN + 0.4,
         chance.get("alignments"),
         lambda a: _ALIGNED if a["alignment"] else _UNSTRUCTURED,
         lambda a: a["alignment"] or "unstructured",
@@ -404,9 +480,11 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
         fig.add_trace(
             go.Scatter(
                 x=part["seconds"],
-                y=[2.5] * part.height,
+                y=[_LANE_EVENTS] * part.height,
                 mode="markers+text",
                 text=text,
+                xaxis="x2",
+                yaxis="y2",
                 textposition=["top center", "bottom center"] * (part.height // 2 + 1),
                 textfont={"size": 10, "color": palette.INK_SECONDARY},
                 marker={
@@ -428,31 +506,6 @@ def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
                 showlegend=False,
             )
         )
-    fig.update_xaxes(
-        range=[-0.3, max(length, 1.0) + 1.2],
-        ticksuffix=" s",
-        showgrid=False,
-        linecolor=palette.AXIS,
-        fixedrange=True,
-        zeroline=False,
-    )
-    fig.update_yaxes(
-        range=[0, 3.3],
-        tickvals=[0.5, 1.5, 2.5],
-        ticktext=["alignment", "phase", "events"],
-        showgrid=False,
-        fixedrange=True,
-        zeroline=False,
-    )
-    fig.update_layout(
-        height=210,
-        margin={"l": 70, "r": 20, "t": 10, "b": 30},
-        plot_bgcolor=palette.SURFACE,
-        paper_bgcolor=palette.SURFACE,
-        font={"family": palette.FONT, "color": palette.INK_SECONDARY},
-        dragmode=False,
-    )
-    return fig
 
 
 def _selected_shot(event) -> str | None:
@@ -461,7 +514,8 @@ def _selected_shot(event) -> str | None:
     except AttributeError:
         return None
     for p in points:
-        if (custom := p.get("customdata")) and custom[3]:
+        custom = p.get("customdata")
+        if isinstance(custom, (list, tuple)) and len(custom) == 4 and custom[3]:
             return str(custom[3])
     return None
 

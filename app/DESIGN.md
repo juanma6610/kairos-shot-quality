@@ -64,6 +64,12 @@ bookmarked, sent to a colleague and reproduced by the video script.
 Colours: attack and defence, as `acbkit.viz`, never home and away. The team under
 inspection is the attack on its own shots and the defence on the opponent's.
 
+Look: a film room, not a dashboard. Dark surfaces so the court carries the light,
+one warm floor, Barlow for type with its condensed cut for headings and the big
+numbers, stat tiles with a small-caps label and the comparison under the number.
+`app/palette.py` holds every colour; `.streamlit/config.toml` repeats the surfaces
+and ink for Streamlit's own widgets; `app/style.py` is the stylesheet.
+
 ## Views
 
 ### Game — "what quality of shot did we take, and allow?"
@@ -111,14 +117,20 @@ shots for a zone under 20 shots. Shot type is not a split: ten games are too few
 
 ### Play — "what did the offence run, and what did the defence do?"
 
-- **Court**: full court, the possession as a Plotly animation at 12.5 Hz (every
+The unit is SkillCorner's chance, the play a coach means: a possession survives an
+offensive rebound and can hold two plays; a chance ends at the shot or turnover.
+
+- **Court**: full court, the chance as a Plotly animation at 12.5 Hz (every
   second frame): ten players, the ball, one-second trails, the ball handler ringed.
   Play, pause and scrub are client side.
-- **Timeline** along the bottom, static, in frames of the possession: markers for
-  each event from `Tracked.timeline` (pick, handoff, drive, pass, shot, foul,
+- **Strip** under the court, in the same figure, in seconds of the play: markers
+  for each event from `Tracked.timeline` (pick, handoff, drive, pass, shot, foul,
   rebound), a band for the phase (`Playbook.phases`: transition, advance, set, late,
-  finish) and a band for the alignment segments (`Playbook.alignments`). Hovering a
-  marker names the event; the shot marker links back to its Shot view.
+  finish) and a band for the alignment segments (`Playbook.alignments`). A cursor on
+  the strip moves with the replay and the play, pause and slider controls sit on the
+  strip's own axis, so at any moment the phase, the event and the alignment are
+  read together. Hovering a marker names the event; the shot marker opens its Shot
+  view.
 - **Panel**: labels, not numbers. The alignment the set settled into, the actions in
   order (`action_sequences`), and for each pick the handler's coverage
   (`bhrDefType`). Nothing on the panel depends on where the scrub is, so a scrub

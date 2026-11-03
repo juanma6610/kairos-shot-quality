@@ -14,17 +14,26 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1])
 )  # `app` is project code, not installed
 
-from app import data, nav
+from app import data, nav, style
 from app.views import game, play, shot
 
 st.set_page_config(
-    page_title="ACB coaching", layout="wide", initial_sidebar_state="collapsed"
+    page_title="ACB film room", layout="wide", initial_sidebar_state="collapsed"
 )
+style.inject()
 
 if missing := data.missing():
     st.error(
         f"Tables missing from {data.app_dir()}: {missing}. "
         f"Run `uv run python -m app.build` first."
+    )
+    st.stop()
+if stale := data.stale():
+    names = " ".join(stale)
+    st.error(
+        "Tables built by an older `app/build.py`, missing columns: "
+        + "; ".join(f"{t}: {cols}" for t, cols in stale.items())
+        + f". Run `uv run python -m app.build --only {names} --force`."
     )
     st.stop()
 

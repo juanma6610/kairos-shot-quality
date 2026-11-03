@@ -40,6 +40,20 @@ def _arc(cx: float, cy: float, r: float, start: float, end: float, n: int = 48):
     return cx + r * np.cos(t), cy + r * np.sin(t)
 
 
+def _floor(fig: go.Figure, xs, ys) -> None:
+    """The floor under the lines: one warm rectangle over the court's extent."""
+    fig.add_shape(
+        type="rect",
+        x0=float(min(xs)),
+        x1=float(max(xs)),
+        y0=float(min(ys)),
+        y1=float(max(ys)),
+        fillcolor=palette.COURT_FLOOR,
+        line={"width": 0},
+        layer="below",
+    )
+
+
 def _line(fig: go.Figure, xs, ys) -> None:
     fig.add_shape(
         type="path",
@@ -62,6 +76,9 @@ def half_court(court: Court = FIBA) -> go.Figure:
         u, v = to_half(np.asarray(xs, dtype=float), np.asarray(ys, dtype=float))
         _line(fig, u, v)
 
+    _floor(
+        fig, *to_half(np.array([base, 0.0]), np.array([-court.y_limit, court.y_limit]))
+    )
     # Boundary of the half: baseline, both sidelines, halfway line.
     path(
         [base, base, 0.0, 0.0, base],
@@ -131,6 +148,7 @@ def full_court(court: Court = FIBA) -> go.Figure:
     cb = court.corner_break
     theta = math.atan2(court.corner_three_y, cb)
 
+    _floor(fig, np.array([-xl, xl]), np.array([-yl, yl]))
     _line(fig, [-xl, xl, xl, -xl, -xl], [-yl, -yl, yl, yl, -yl])
     _line(fig, [0.0, 0.0], [-yl, yl])
     cx, cy = _arc(0.0, 0.0, CIRCLE_RADIUS, 0, 2 * math.pi)

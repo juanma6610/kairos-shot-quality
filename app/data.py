@@ -32,16 +32,21 @@ def missing() -> list[str]:
         "quarters",
         "release",
         "control",
+        "timeline",
+        "chances",
+        "similar",
     )
     return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
 
 
-@st.cache_data(show_spinner=False)
+# `cache_resource`, not `cache_data`: the tables are read-only, and `cache_data`
+# would unpickle a copy of a game's frames on every call.
+@st.cache_resource(show_spinner=False)
 def table(name: str) -> pl.DataFrame:
     return pl.read_parquet(app_dir() / f"{name}.parquet")
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_resource(show_spinner=False)
 def frames(game_id: int) -> pl.DataFrame:
     return pl.read_parquet(app_dir() / "frames" / f"{game_id}.parquet")
 

@@ -51,8 +51,8 @@ def render(s: nav.State) -> None:
         f"{clock(shot['gameClock'])} · {data.team_name(shot['offTeamId'])} "
         f"v {data.team_name(shot['defTeamId'])}"
     )
-    if shot["possessionId"] and c_play.button("See the possession →"):
-        nav.go(view="play", possession=shot["possessionId"], game=shot["gameId"])
+    if shot["chanceId"] and c_play.button("See the play →"):
+        nav.go(view="play", chance=shot["chanceId"], game=shot["gameId"])
 
     release = data.table("release").filter(pl.col("shotId") == shot["shotId"])
     c_court, c_numbers = st.columns([3, 1])

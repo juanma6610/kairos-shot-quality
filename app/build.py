@@ -14,7 +14,7 @@ built once here from `acbkit`. Every number a view shows is in a column of these
 | `typicals` | court zone: medians the Shot view compares against |
 | `quarters` | team per game per period: quality taken and allowed |
 | `timeline` | event, with a plain `label` |
-| `possessions` | possession: phase runs, alignment segments, actions |
+| `chances` | chance: clock, points, phase runs, alignment segments, actions |
 | `frames/{gameId}` | player per frame at `PLAYBACK_HZ`, oriented |
 | `release` | player per shot at the release, with motion and time to the shooter |
 | `control` | shot: `p_attack` on the disc around the shooter |
@@ -416,59 +416,85 @@ class Build:
             .with_columns(pl.col("type").cast(pl.String))
         )
 
-    # ------------------------------------------------------------ possessions
+    # ---------------------------------------------------------------- chances
 
-    def possessions(self) -> pl.DataFrame:
-        """One row per possession with what the Play view draws beside the court.
+    def chances(self) -> pl.DataFrame:
+        """One row per chance, the play a coach means: a possession survives an
+        offensive rebound, a chance ends at the shot or turnover and a new one
+        starts at the putback. What the Play view draws beside the court.
 
-        Keys, `offTeamId`, `startFrame`, `endFrame`; `phases`, the runs of
-        `Playbook.phases` as a list of `(startFrame, endFrame, phase)`;
-        `alignments`, the segments of `Playbook.alignments` in its sets as
-        `(setId, startFrame, endFrame, alignment)`, null alignment while
-        unstructured; `actions`, `action_sequences` as `(setId, frameIdx, action)`.
-        A list is null where the possession has nothing of that kind: no in-play
-        frames, no half-court set, no action.
+        Keys (`chanceId`, `possessionId`, `gameId`, `period`), `offTeamId`,
+        `defTeamId`, `startFrame`, `endFrame`, `startGameClock` and `endGameClock`
+        read from the ball frames, `points` (field-goal points of its shots plus
+        made free throws from the timeline), `transition` and `startType` where
+        shipped; `phases`, the runs of `Playbook.phases` as a list of
+        `(startFrame, endFrame, phase)`; `alignments`, the segments of
+        `Playbook.alignments` in its sets as `(setId, startFrame, endFrame,
+        alignment)`, null alignment while unstructured; `actions`,
+        `action_sequences` as `(setId, frameIdx, action)`. A list is null where
+        the chance has nothing of that kind. Needs `shots` and `timeline`.
         """
-        table = self.handle.events("possessions")
-        optional = [
-            c
-            for c in ("startGameClock", "endGameClock", "ptsScored")
-            if c in table.columns
-        ]
-        poss = table.select(
-            *optional,
-            possessionId="id",
-            gameId="gameId",
-            period="period",
-            offTeamId="offTeamId",
-            startFrame="startFrame",
-            endFrame="endFrame",
+        table = self.handle.events("chances")
+        optional = [c for c in ("transition", "startType") if c in table.columns]
+        keys = ["gameId", "period"]
+        clock = self.handle.ball.select(*keys, "frameIdx", "gameClock").collect()
+        chances = (
+            table.select(
+                *optional,
+                chanceId="id",
+                possessionId="possessionId",
+                gameId="gameId",
+                period="period",
+                offTeamId="offTeamId",
+                defTeamId="defTeamId",
+                startFrame="startFrame",
+                endFrame="endFrame",
+            )
+            .join(
+                clock.select(*keys, startFrame="frameIdx", startGameClock="gameClock"),
+                on=[*keys, "startFrame"],
+                how="left",
+            )
+            .join(
+                clock.select(*keys, endFrame="frameIdx", endGameClock="gameClock"),
+                on=[*keys, "endFrame"],
+                how="left",
+            )
         )
-        phase, pid = pl.col("phase"), pl.col("possessionId")
-        new = ((phase != phase.shift()) | (pid != pid.shift())).fill_null(True)
+        field_goals = (
+            self.read("shots").group_by("chanceId").agg(fg=pl.col("points").sum())
+        )
+        free_throws = (
+            self.read("timeline")
+            .filter(pl.col("type") == "free_throw", pl.col("label") == "made")
+            .group_by("chanceId")
+            .agg(ft=pl.len())
+        )
+        cid, phase = pl.col("chanceId"), pl.col("phase")
+        new = ((phase != phase.shift()) | (cid != cid.shift())).fill_null(True)
         phases = (
             self.plays.phases()
             .collect()
-            .filter(pid.is_not_null())
+            .filter(cid.is_not_null())
             .sort("gameId", "period", "frameIdx")
             .with_columns(run=new.cum_sum())
-            .group_by("possessionId", "run")
+            .group_by("chanceId", "run")
             .agg(
                 startFrame=pl.col("frameIdx").min(),
                 endFrame=pl.col("frameIdx").max(),
                 phase=phase.first().cast(pl.String),
             )
-            .sort("possessionId", "startFrame")
-            .group_by("possessionId", maintain_order=True)
+            .sort("chanceId", "startFrame")
+            .group_by("chanceId", maintain_order=True)
             .agg(phases=pl.struct("startFrame", "endFrame", "phase"))
         )
-        by_set = self.sets.select("setId", "possessionId")
+        by_set = self.sets.select("setId", "chanceId")
         alignments = (
             self.plays.alignments()
             .collect()
             .join(by_set, on="setId")
-            .sort("possessionId", "startFrame")
-            .group_by("possessionId", maintain_order=True)
+            .sort("chanceId", "startFrame")
+            .group_by("chanceId", maintain_order=True)
             .agg(
                 alignments=pl.struct(
                     "setId",
@@ -486,16 +512,24 @@ class Build:
         actions = (
             action_sequences(self.sets, events)
             .join(by_set, on="setId")
-            .sort("possessionId", "frameIdx")
-            .group_by("possessionId", maintain_order=True)
+            .sort("chanceId", "frameIdx")
+            .group_by("chanceId", maintain_order=True)
             .agg(
                 actions=pl.struct("setId", "frameIdx", pl.col("action").cast(pl.String))
             )
         )
         return (
-            poss.join(phases, on="possessionId", how="left")
-            .join(alignments, on="possessionId", how="left")
-            .join(actions, on="possessionId", how="left")
+            chances.join(field_goals, on="chanceId", how="left")
+            .join(free_throws, on="chanceId", how="left")
+            .with_columns(
+                points=(pl.col("fg").fill_null(0) + pl.col("ft").fill_null(0)).cast(
+                    pl.Int8
+                )
+            )
+            .drop("fg", "ft")
+            .join(phases, on="chanceId", how="left")
+            .join(alignments, on="chanceId", how="left")
+            .join(actions, on="chanceId", how="left")
             .sort("gameId", "period", "startFrame")
         )
 
@@ -589,16 +623,16 @@ class Build:
     def similar(self) -> pl.DataFrame:
         """Plays like this one: each set's `SIMILAR_K` nearest by `set_distances`.
 
-        One row per set per neighbour: `setId`, `possessionId`, `rank` (1 the
-        nearest), `otherId`, `otherPossessionId`, `distance` in feet. Sets with
-        no signature (no labelled frame, or under a second) have no rows.
+        One row per set per neighbour: `setId`, `chanceId`, `rank` (1 the
+        nearest), `otherId`, `otherChanceId`, `distance` in feet. Sets with no
+        signature (no labelled frame, or under a second) have no rows.
         """
         sig = self.plays.signatures().collect()
         d = set_distances(sig)
         both = pl.concat(
             [d, d.select(setId="otherId", otherId="setId", distance="distance")]
         )
-        by_set = self.sets.select("setId", "possessionId")
+        by_set = self.sets.select("setId", "chanceId")
         return (
             both.sort("setId", "distance")
             .group_by("setId", maintain_order=True)
@@ -606,17 +640,9 @@ class Build:
             .with_columns(rank=pl.int_range(1, pl.len() + 1).over("setId"))
             .join(by_set, on="setId")
             .join(
-                by_set.select(otherId="setId", otherPossessionId="possessionId"),
-                on="otherId",
+                by_set.select(otherId="setId", otherChanceId="chanceId"), on="otherId"
             )
-            .select(
-                "setId",
-                "possessionId",
-                "rank",
-                "otherId",
-                "otherPossessionId",
-                "distance",
-            )
+            .select("setId", "chanceId", "rank", "otherId", "otherChanceId", "distance")
             .sort("setId", "rank")
         )
 
@@ -630,7 +656,7 @@ TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "typicals": Build.typicals,
     "quarters": Build.quarters,
     "timeline": Build.timeline,
-    "possessions": Build.possessions,
+    "chances": Build.chances,
     "frames": Build.frames,
     "release": Build.release,
     "control": Build.control,

@@ -1,6 +1,6 @@
 """Where the app is: the view and its keys, kept in the URL.
 
-A view is addressed by query string — `?view=shot&shot=shot-114086-1-12` — so a
+A view is addressed by query string — `?view=play&chance=chance-114086-1-12` — so a
 screen can be bookmarked, sent to a colleague, and reproduced by the video
 script. `go` replaces the state and reruns; `state` reads it.
 """
@@ -21,7 +21,7 @@ class State:
     team: int | None = None
     side: str = "taken"
     shot: str | None = None
-    possession: str | None = None
+    chance: str | None = None
 
 
 def _int(value: str | None) -> int | None:
@@ -42,7 +42,7 @@ def state() -> State:
         if q.get("side") in ("taken", "allowed")
         else "taken",
         shot=q.get("shot"),
-        possession=q.get("possession"),
+        chance=q.get("chance"),
     )
 
 

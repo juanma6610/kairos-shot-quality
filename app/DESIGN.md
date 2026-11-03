@@ -140,11 +140,11 @@ reads to `cache/app/`, once, from `acbkit`:
 | `typicals.parquet` | zone, plus `all` | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `shotQuality`, `xfg`, `pooled` |
 | `quarters.parquet` | team per game per period | `taken`, `takenShots`, `allowed`, `allowedShots`, `typical` |
 | `timeline.parquet` | event | `Tracked.timeline` plus `playerName` and `label` (pick: location and coverage; drive: end type; pass: complete; shot: result) |
-| `possessions.parquet` | possession | keys, `offTeamId`, `startFrame`, `endFrame`, `phases` (list of `(startFrame, endFrame, phase)`), `alignments` (list of `(setId, startFrame, endFrame, alignment)`), `actions` (list of `(setId, frameIdx, action)`) |
+| `chances.parquet` | chance, the play a coach means: a possession survives an offensive rebound, a chance does not | keys, `offTeamId`, `defTeamId`, `startFrame`, `endFrame`, `startGameClock`, `endGameClock`, `points`, `phases` (list of `(startFrame, endFrame, phase)`), `alignments` (list of `(setId, startFrame, endFrame, alignment)`), `actions` (list of `(setId, frameIdx, action)`) |
 | `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented |
 | `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach` |
 | `control.parquet` | shot | `discX`, `discY`, `pAttack`: `p_attack` on the 1 ft points within 6 ft of the shooter |
-| `similar.parquet` | set per neighbour | `setId`, `possessionId`, `rank`, `otherId`, `otherPossessionId`, `distance`, the five nearest by `set_distances` |
+| `similar.parquet` | set per neighbour | `setId`, `chanceId`, `rank`, `otherId`, `otherChanceId`, `distance`, the five nearest by `set_distances` |
 
 **xFG is out of fold.** `xfg` is the exp2 gradient-boosting mimic of `shotQuality`
 on every `ShotFeatures` block, predicted leave-one-game-out, so a game's numbers

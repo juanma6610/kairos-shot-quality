@@ -1,9 +1,12 @@
 """Play view: what did the offence run, and what did the defence do?
 
-The possession replayed on the full court, played and scrubbed in the browser;
-below it a static timeline of its events, phase and alignment; beside it labels,
-not numbers: the alignment the set settled into, the actions in order with each
-pick's coverage, the result. Then the plays most like it, each a click away.
+The unit is SkillCorner's *chance*, the play a coach means: it ends at the shot
+or turnover, and a putback starts a new one. (A possession survives an
+offensive rebound, so it can hold two plays.) The chance replayed on the full
+court, played and scrubbed in the browser; below it a static timeline of its
+events, phase and alignment; beside it labels, not numbers: the alignment the
+set settled into, the actions in order with each pick's coverage, the result.
+Then the plays most like it, each a click away.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
+from acbkit.court import FIBA
 from app import court, data, nav, palette
 from app.palette import clock
 
@@ -22,7 +26,7 @@ FRAME_MS = 80
 TRAIL_SECONDS = 1.0
 _PLAYBACK_HZ = 12.5
 _TRACKING_HZ = 25
-MARKER = 14
+MARKER, BALL = 14, 9
 
 #: Timeline events: the actions an offence runs, labelled; the outcomes, marked;
 #: the rest (passes, closeouts, free throws) as quiet dots.
@@ -36,47 +40,43 @@ _ALIGNED, _UNSTRUCTURED = "rgba(42, 120, 214, 0.18)", "#f0efec"
 
 
 def render(s: nav.State) -> None:
-    possessions = data.table("possessions")
+    chances = data.table("chances")
     hit = (
-        possessions.filter(pl.col("possessionId") == s.possession)
-        if s.possession
-        else possessions.head(0)
+        chances.filter(pl.col("chanceId") == s.chance) if s.chance else chances.head(0)
     )
     if hit.is_empty():
-        st.warning("No such possession. Open one from a shot.")
+        st.warning("No such play. Open one from a shot.")
         if st.button("← Game"):
-            nav.go(view="game", possession=None)
+            nav.go(view="game", chance=None)
         return
-    poss = hit.row(0, named=True)
-    off, dfn = data.team_name(poss["offTeamId"]), _opponent(poss)
+    chance = hit.row(0, named=True)
+    off, dfn = data.team_name(chance["offTeamId"]), data.team_name(chance["defTeamId"])
 
     c_back, c_title = st.columns([1, 8])
     if c_back.button("← " + ("Shot" if s.shot else "Game")):
         if s.shot:
-            nav.go(view="shot", shot=s.shot, possession=None)
+            nav.go(view="shot", shot=s.shot, chance=None)
         nav.go(
-            view="game", game=poss["gameId"], team=poss["offTeamId"], possession=None
+            view="game", game=chance["gameId"], team=chance["offTeamId"], chance=None
         )
-    pts = poss.get("ptsScored")
     c_title.subheader(
-        f"{off} possession · Q{poss['period']} {clock(poss.get('startGameClock'))}–"
-        f"{clock(poss.get('endGameClock'))} · v {dfn}"
-        + (f" · {pts} pts" if pts is not None else "")
+        f"{off} play · Q{chance['period']} {clock(chance['startGameClock'])}–"
+        f"{clock(chance['endGameClock'])} · v {dfn} · {chance['points']} pts"
     )
 
-    frames = _frames(poss)
-    events = _events(poss)
+    frames = _frames(chance)
+    events = _events(chance)
     c_court, c_panel = st.columns([3, 1])
     with c_court:
         if frames.is_empty():
-            st.info("No tracking in play for this possession.")
+            st.info("No tracking in play for this play.")
         else:
             st.plotly_chart(
-                replay(frames, poss), config={"displayModeBar": False}, width="stretch"
+                replay(frames), config={"displayModeBar": False}, width="stretch"
             )
-        key = f"timeline-{poss['possessionId']}-{st.session_state.get('nonce', 0)}"
+        key = f"timeline-{chance['chanceId']}-{st.session_state.get('nonce', 0)}"
         event = st.plotly_chart(
-            timeline(poss, events),
+            timeline(chance, events),
             on_select="rerun",
             selection_mode="points",
             key=key,
@@ -86,41 +86,35 @@ def render(s: nav.State) -> None:
         if shot_id := _selected_shot(event):
             st.session_state["nonce"] = st.session_state.get("nonce", 0) + 1
             nav.go(
-                view="shot", shot=shot_id, game=poss["gameId"], team=poss["offTeamId"]
+                view="shot",
+                shot=shot_id,
+                game=chance["gameId"],
+                team=chance["offTeamId"],
             )
         st.caption(
-            "Play, pause and drag the slider to scrub. Below: the events of the "
-            "possession in seconds of play; click a shot to open it. Phase and "
-            "alignment are read from positions alone."
+            "Play, pause and drag the slider to scrub. Below: the events of the play in "
+            "seconds of play; click a shot to open it. Phase and alignment are read from "
+            "positions alone."
         )
     with c_panel:
-        _panel(poss, events)
-    _similar(poss, possessions)
+        _panel(chance, events)
+    _similar(chance, chances)
 
 
 # ----------------------------------------------------------------------- data
 
 
-def _opponent(poss: dict) -> str:
-    g = (
-        data.table("games")
-        .filter(pl.col("gameId") == poss["gameId"])
-        .row(0, named=True)
-    )
-    other = g["awayTeamId"] if g["homeTeamId"] == poss["offTeamId"] else g["homeTeamId"]
-    return data.team_name(other)
-
-
-def _frames(poss: dict) -> pl.DataFrame:
-    """The possession's playback frames in play, with names, sorted by frame."""
+def _frames(chance: dict) -> pl.DataFrame:
+    """The chance's playback frames in play, with names, sorted by frame then
+    attack first then player id."""
     names = (
         data.table("players")
-        .filter(pl.col("gameId") == poss["gameId"])
+        .filter(pl.col("gameId") == chance["gameId"])
         .select("playerId", "name")
     )
     return (
-        data.frames(poss["gameId"])
-        .filter(pl.col("possessionId") == poss["possessionId"], pl.col("inPlay"))
+        data.frames(chance["gameId"])
+        .filter(pl.col("chanceId") == chance["chanceId"], pl.col("inPlay"))
         .join(names, on="playerId", how="left")
         .with_columns(
             pl.col("name").fill_null(""), attack=pl.col("teamId") == pl.col("offTeamId")
@@ -129,13 +123,13 @@ def _frames(poss: dict) -> pl.DataFrame:
     )
 
 
-def _events(poss: dict) -> pl.DataFrame:
-    """The possession's events in order, with `seconds` into the possession."""
+def _events(chance: dict) -> pl.DataFrame:
+    """The chance's events in order, with `seconds` into the play."""
     return (
         data.table("timeline")
-        .filter(pl.col("possessionId") == poss["possessionId"])
+        .filter(pl.col("chanceId") == chance["chanceId"])
         .with_columns(
-            seconds=(pl.col("startFrame") - poss["startFrame"]) / _TRACKING_HZ,
+            seconds=(pl.col("startFrame") - chance["startFrame"]) / _TRACKING_HZ,
             pretty=pl.col("type").replace(_PRETTY),
         )
         .sort("startFrame", "type")
@@ -145,98 +139,122 @@ def _events(poss: dict) -> pl.DataFrame:
 # --------------------------------------------------------------------- replay
 
 
-def replay(frames: pl.DataFrame, poss: dict) -> go.Figure:
-    """The possession as an animation: ten players, the ball, one-second trails,
-    the ball handler ringed. Frames are Plotly frames, so the browser plays them."""
+def replay(frames: pl.DataFrame) -> go.Figure:
+    """The play as an animation: ten players, the ball, one-second trails, the
+    ball handler ringed, the clock above. Frames are built as plain dicts, not
+    Plotly objects, which is what makes a few hundred of them quick; nothing in
+    a frame touches the layout, so the browser need not redraw it."""
     fig = court.full_court()
     trail_n = round(TRAIL_SECONDS * _PLAYBACK_HZ)
-    steps = frames.partition_by("frameIdx", maintain_order=True)
+    idx = frames["frameIdx"].to_numpy()
+    starts = np.flatnonzero(np.diff(idx, prepend=-1))
+    ends = np.append(starts[1:], len(idx))
+    cols = {
+        c: frames[c].to_numpy()
+        for c in (
+            "playerId",
+            "x",
+            "y",
+            "attack",
+            "ballX",
+            "ballY",
+            "ballZ",
+            "gameClock",
+            "shotClock",
+            "period",
+            "ballHandlerId",
+        )
+    }
+    jersey = frames["jersey"].to_list()
+    name = frames["name"].to_list()
+    clock_at = (0.0, FIBA.y_limit + 1.2)  # above the court, inside its padding
+
     history: dict[int, list[tuple[float, float]]] = {}
     plotly_frames, labels = [], []
-    for step in steps:
-        head = step.row(0, named=True)
-        for pid, x, y in zip(step["playerId"], step["x"], step["y"], strict=True):
-            history.setdefault(pid, []).append((x, y))
-        traces = []
-        for attack, color, dim in (
-            (True, palette.ATTACK, palette.ATTACK_DIM),
-            (False, palette.DEFENCE, palette.DEFENCE_DIM),
-        ):
-            side = step.filter(pl.col("attack") == attack)
-            tx, ty = [], []
-            for pid in side["playerId"]:
-                path = history[pid][-trail_n:]
-                tx += [p[0] for p in path] + [None]
-                ty += [p[1] for p in path] + [None]
-            traces.append(
-                go.Scatter(
-                    x=tx,
-                    y=ty,
-                    mode="lines",
-                    line={"width": 2, "color": dim},
-                    hoverinfo="skip",
-                    showlegend=False,
-                )
-            )
-            # Null while the ball is in the air: nobody is ringed.
-            handler = (
-                np.zeros(side.height, dtype=bool)
-                if head["ballHandlerId"] is None
-                else (side["playerId"] == head["ballHandlerId"]).to_numpy()
-            )
-            traces.append(
-                go.Scatter(
-                    x=side["x"],
-                    y=side["y"],
-                    mode="markers+text",
-                    text=side["jersey"].to_list(),
-                    textfont={"color": "#ffffff", "size": 9, "family": palette.FONT},
-                    marker={
-                        "size": MARKER,
-                        "color": color,
-                        "line": {
-                            "width": np.where(handler, 3, 1),
-                            "color": palette.BALL,
-                        },
-                    },
-                    customdata=side["name"].to_list(),
-                    hovertemplate="<b>#%{text} %{customdata}</b><extra></extra>",
-                    showlegend=False,
-                )
-            )
-        traces.append(
-            go.Scatter(
-                x=[head["ballX"]],
-                y=[head["ballY"]],
-                mode="markers",
-                showlegend=False,
-                marker={
-                    "size": 9,
-                    "color": palette.BALL,
-                    "line": {"width": 1, "color": palette.INK},
-                },
-                hovertemplate=f"ball · {head['ballZ']:.1f} ft up<extra></extra>",
-            )
+    for a, b in zip(starts, ends, strict=True):
+        pid, x, y, attack = (cols[c][a:b] for c in ("playerId", "x", "y", "attack"))
+        trails = {True: ([], []), False: ([], [])}
+        for i in range(b - a):
+            path = history.setdefault(int(pid[i]), [])
+            path.append((float(x[i]), float(y[i])))
+            tx, ty = trails[bool(attack[i])]
+            tx += [p[0] for p in path[-trail_n:]] + [None]
+            ty += [p[1] for p in path[-trail_n:]] + [None]
+        handler = cols["ballHandlerId"][a]
+        ringed = (
+            (pid == handler) if handler is not None else np.zeros(b - a, dtype=bool)
         )
-        label = f"Q{head['period']} {clock(head['gameClock'])}"
-        shot_clock = head["shotClock"]
+        label = f"Q{cols['period'][a]} {clock(float(cols['gameClock'][a]))}"
+        shot_clock = cols["shotClock"][a]
         caption = label + (
-            f" · shot clock {shot_clock:.0f}" if shot_clock is not None else ""
+            f" · shot clock {shot_clock:.0f}"
+            if shot_clock is not None and not np.isnan(shot_clock)
+            else ""
         )
         labels.append(label)
         plotly_frames.append(
-            go.Frame(
-                data=traces,
-                name=str(len(plotly_frames)),
-                layout=go.Layout(annotations=[_caption(caption)]),
-            )
+            {
+                "name": str(len(plotly_frames)),
+                "data": [
+                    _trail(*trails[True], palette.ATTACK_DIM),
+                    _trail(*trails[False], palette.DEFENCE_DIM),
+                    {
+                        "type": "scatter",
+                        "mode": "markers+text",
+                        "x": [*x.tolist(), float(cols["ballX"][a])],
+                        "y": [*y.tolist(), float(cols["ballY"][a])],
+                        "text": [*jersey[a:b], ""],
+                        "textfont": {
+                            "color": "#ffffff",
+                            "size": 9,
+                            "family": palette.FONT,
+                        },
+                        "marker": {
+                            "size": [MARKER] * (b - a) + [BALL],
+                            "color": [
+                                palette.ATTACK if t else palette.DEFENCE for t in attack
+                            ]
+                            + [palette.BALL],
+                            "line": {
+                                "width": [3 if r else 1 for r in ringed] + [1],
+                                "color": [palette.BALL] * (b - a) + [palette.INK],
+                            },
+                        },
+                        "customdata": [
+                            f"#{j} {n}"
+                            for j, n in zip(jersey[a:b], name[a:b], strict=True)
+                        ]
+                        + [f"ball · {float(cols['ballZ'][a]):.1f} ft up"],
+                        "hovertemplate": "<b>%{customdata}</b><extra></extra>",
+                        "showlegend": False,
+                    },
+                    {
+                        "type": "scatter",
+                        "mode": "text",
+                        "x": [clock_at[0]],
+                        "y": [clock_at[1]],
+                        "text": [caption],
+                        "textfont": {
+                            "size": 13,
+                            "color": palette.INK_SECONDARY,
+                            "family": palette.FONT,
+                        },
+                        "hoverinfo": "skip",
+                        "showlegend": False,
+                    },
+                ],
+            }
         )
 
-    fig.add_traces(plotly_frames[0].data)
-    fig.frames = plotly_frames
+    fig.add_traces(plotly_frames[0]["data"])
+    fig.update(frames=plotly_frames)
+    still = {
+        "frame": {"duration": 0, "redraw": False},
+        "mode": "immediate",
+        "transition": {"duration": 0},
+    }
     fig.update_layout(
         height=470,
-        annotations=[_caption(labels[0])],
         updatemenus=[
             {
                 "type": "buttons",
@@ -257,24 +275,13 @@ def replay(frames: pl.DataFrame, poss: dict) -> go.Figure:
                         "args": [
                             None,
                             {
-                                "frame": {"duration": FRAME_MS, "redraw": True},
+                                "frame": {"duration": FRAME_MS, "redraw": False},
                                 "fromcurrent": True,
                                 "transition": {"duration": 0},
                             },
                         ],
                     },
-                    {
-                        "label": "❚❚ pause",
-                        "method": "animate",
-                        "args": [
-                            [None],
-                            {
-                                "frame": {"duration": 0, "redraw": True},
-                                "mode": "immediate",
-                                "transition": {"duration": 0},
-                            },
-                        ],
-                    },
+                    {"label": "❚❚ pause", "method": "animate", "args": [[None], still]},
                 ],
             }
         ],
@@ -298,49 +305,42 @@ def replay(frames: pl.DataFrame, poss: dict) -> go.Figure:
                     {
                         "method": "animate",
                         "label": lab if i % max(1, len(labels) // 8) == 0 else "",
-                        "args": [
-                            [str(i)],
-                            {
-                                "frame": {"duration": 0, "redraw": True},
-                                "mode": "immediate",
-                                "transition": {"duration": 0},
-                            },
-                        ],
+                        "args": [[str(i)], still],
                     }
                     for i, lab in enumerate(labels)
                 ],
             }
         ],
-        margin={"l": 0, "r": 0, "t": 26, "b": 60},
+        margin={"l": 0, "r": 0, "t": 0, "b": 60},
     )
+    fig.update_yaxes(range=[-FIBA.y_limit - court.PAD, FIBA.y_limit + court.PAD + 1.0])
     return fig
 
 
-def _caption(text: str) -> dict:
+def _trail(xs: list, ys: list, color: str) -> dict:
     return {
-        "text": text,
-        "x": 0.5,
-        "y": 1.0,
-        "xref": "paper",
-        "yref": "paper",
-        "yanchor": "bottom",
-        "showarrow": False,
-        "font": {"size": 13, "color": palette.INK_SECONDARY},
+        "type": "scatter",
+        "mode": "lines",
+        "x": xs,
+        "y": ys,
+        "line": {"width": 2, "color": color},
+        "hoverinfo": "skip",
+        "showlegend": False,
     }
 
 
 # ------------------------------------------------------------------- timeline
 
 
-def timeline(poss: dict, events: pl.DataFrame) -> go.Figure:
-    """Three lanes in seconds of the possession: events, phase, alignment."""
-    length = (poss["endFrame"] - poss["startFrame"]) / _TRACKING_HZ
+def timeline(chance: dict, events: pl.DataFrame) -> go.Figure:
+    """Three lanes in seconds of the play: events, phase, alignment."""
+    length = (chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ
     fig = go.Figure()
 
     def band(y0: float, y1: float, spans, fill, label):
         for span in spans or []:
-            x0 = (span["startFrame"] - poss["startFrame"]) / _TRACKING_HZ
-            x1 = (span["endFrame"] - poss["startFrame"] + 1) / _TRACKING_HZ
+            x0 = (span["startFrame"] - chance["startFrame"]) / _TRACKING_HZ
+            x1 = (span["endFrame"] - chance["startFrame"] + 1) / _TRACKING_HZ
             fig.add_shape(
                 type="rect",
                 x0=x0,
@@ -364,7 +364,7 @@ def timeline(poss: dict, events: pl.DataFrame) -> go.Figure:
     band(
         1.1,
         1.9,
-        poss.get("phases"),
+        chance.get("phases"),
         lambda p: (
             _PHASE_FILL[_PHASES.index(p["phase"])]
             if p["phase"] in _PHASES
@@ -375,7 +375,7 @@ def timeline(poss: dict, events: pl.DataFrame) -> go.Figure:
     band(
         0.1,
         0.9,
-        poss.get("alignments"),
+        chance.get("alignments"),
         lambda a: _ALIGNED if a["alignment"] else _UNSTRUCTURED,
         lambda a: a["alignment"] or "unstructured",
     )
@@ -407,8 +407,7 @@ def timeline(poss: dict, events: pl.DataFrame) -> go.Figure:
                 y=[2.5] * part.height,
                 mode="markers+text",
                 text=text,
-                textposition=["top center", "bottom center"][:2]
-                * (part.height // 2 + 1),
+                textposition=["top center", "bottom center"] * (part.height // 2 + 1),
                 textfont={"size": 10, "color": palette.INK_SECONDARY},
                 marker={
                     "size": 11 if labelled else 7,
@@ -470,9 +469,9 @@ def _selected_shot(event) -> str | None:
 # ---------------------------------------------------------------------- panel
 
 
-def _panel(poss: dict, events: pl.DataFrame) -> None:
+def _panel(chance: dict, events: pl.DataFrame) -> None:
     st.markdown("**Alignment**")
-    named = [a for a in (poss.get("alignments") or []) if a["alignment"]]
+    named = [a for a in (chance.get("alignments") or []) if a["alignment"]]
     if named:
         st.markdown(
             " → ".join(
@@ -480,7 +479,7 @@ def _panel(poss: dict, events: pl.DataFrame) -> None:
                 for a in named
             )
         )
-    elif poss.get("alignments"):
+    elif chance.get("alignments"):
         st.markdown("unstructured: no template fit")
     else:
         st.markdown("no half-court set")
@@ -496,7 +495,9 @@ def _panel(poss: dict, events: pl.DataFrame) -> None:
         )
 
     st.markdown("**Result**")
-    outcomes = events.filter(pl.col("type").is_in(("shot", "turnover", "foul")))
+    outcomes = events.filter(
+        pl.col("type").is_in(("shot", "turnover", "foul", "free_throw"))
+    )
     if outcomes.is_empty():
         st.markdown("no shot, turnover or foul marked")
     for row in outcomes.iter_rows(named=True):
@@ -509,44 +510,38 @@ def _panel(poss: dict, events: pl.DataFrame) -> None:
 # -------------------------------------------------------------------- similar
 
 
-def _similar(poss: dict, possessions: pl.DataFrame) -> None:
-    """The five nearest sets to each of this possession's sets, as links."""
-    similar = data.table("similar").filter(
-        pl.col("possessionId") == poss["possessionId"]
-    )
+def _similar(chance: dict, chances: pl.DataFrame) -> None:
+    """The five nearest sets to this play's set, as links."""
+    similar = data.table("similar").filter(pl.col("chanceId") == chance["chanceId"])
     st.markdown("**Plays like this one**")
     if similar.is_empty():
         st.caption(
             "No half-court set long enough to compare, or no labelled frame in it."
         )
         return
-    others = possessions.select(
-        otherPossessionId="possessionId",
+    others = chances.select(
+        otherChanceId="chanceId",
         gameId="gameId",
         period="period",
         offTeamId="offTeamId",
-        startGameClock=pl.col("startGameClock")
-        if "startGameClock" in possessions.columns
-        else pl.lit(None),
+        startGameClock="startGameClock",
         alignments="alignments",
     )
     rows = (
         similar.sort("setId", "rank")
-        .join(others, on="otherPossessionId", how="left")
-        .filter(pl.col("otherPossessionId") != poss["possessionId"])
-        .unique("otherPossessionId", maintain_order=True)
+        .join(others, on="otherChanceId", how="left")
+        .filter(pl.col("otherChanceId") != chance["chanceId"])
+        .unique("otherChanceId", maintain_order=True)
         .head(5)
     )
     for row in rows.iter_rows(named=True):
         named = [a["alignment"] for a in (row["alignments"] or []) if a["alignment"]]
         label = (
-            f"{data.team_name(row['offTeamId'])} · Q{row['period']} {clock(row['startGameClock'])}"
-            f" · {named[0] if named else 'unstructured'} · {row['distance']:.1f} ft apart"
+            f"{data.team_name(row['offTeamId'])} · Q{row['period']} "
+            f"{clock(row['startGameClock'])} · {named[0] if named else 'unstructured'} · "
+            f"{row['distance']:.1f} ft apart"
         )
-        if st.button(label, key=f"similar-{row['otherPossessionId']}"):
+        if st.button(label, key=f"similar-{row['otherChanceId']}"):
             nav.go(
-                view="play",
-                possession=row["otherPossessionId"],
-                game=row["gameId"],
-                shot=None,
+                view="play", chance=row["otherChanceId"], game=row["gameId"], shot=None
             )

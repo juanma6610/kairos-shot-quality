@@ -84,48 +84,32 @@ def _numbers(shot: dict, typical: dict) -> None:
         pct(shot["xfg"]),
         f"SkillCorner {pct(shot['shotQuality'])} · {result}",
         delta_color="off",
-        help="P(make) rebuilt from tracking and the shipped shot columns, predicted "
-        "by a model that never saw this game, beside SkillCorner's own.",
     )
     if shot["closestDefTime"] is not None:
         st.metric(
             "Closest defender",
             f"{shot['closestDefTime']:.1f} s away",
             _vs(shot["closestDefTime"], typical["closestDefTime"], "s"),
-            help="Seconds the quickest defender needed to reach the shooter at the "
-            "release, with their velocity, against shots from this zone.",
         )
     else:
-        st.metric("Closest defender", "–", help="No tracking at the release.")
+        st.metric("Closest defender", "–")
     if shot["pressureMax"] is not None:
         st.metric(
             "Pressure on the shooter",
             f"{shot['pressureMax']:.2f}",
             _vs(shot["pressureMax"], typical["pressureMax"], "", ".2f"),
             delta_color="inverse",
-            help="NBA's Defensive Pressure Score of the strongest defender, 0 to 1, "
-            "against shots from this zone.",
         )
     else:
-        st.metric(
-            "Pressure on the shooter",
-            "not in play",
-            help="The release frame is not in play.",
-        )
+        st.metric("Pressure on the shooter", "not in play")
     if shot["shotClock"] is not None:
         st.metric(
             "Shot clock",
             f"{shot['shotClock']:.0f} s left",
             _vs(shot["shotClock"], typical["shotClock"], "s", ".0f"),
-            help="Shot clock at the release, read the frame before a reset, against "
-            "shots from this zone.",
         )
     else:
         st.metric("Shot clock", "–")
-    st.caption(
-        f"Typicals are medians over shots from the {shot['zone']} zone in the ten games"
-        + (", pooled over every zone for lack of shots." if typical["pooled"] else ".")
-    )
 
 
 def _typical(typicals: pl.DataFrame, zone: str) -> dict:

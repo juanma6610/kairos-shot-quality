@@ -11,6 +11,7 @@ built once here from `acbkit`. Every number a view shows is in a column of these
 |---|---|
 | `games` / `teams` | tracked game / team |
 | `shots` | field-goal attempt with a location, with `xfg` out of fold |
+| `teamstats` | team per game: box-score rates and rim/midrange shooting |
 | `typicals` | court zone: medians the Shot view compares against |
 | `quarters` | team per game per period: quality taken and allowed |
 | `timeline` | event, with a plain `label` |
@@ -49,6 +50,8 @@ from acbkit.models.playbook import (
     set_distances,
 )
 from acbkit.models.space import court_zone
+from acbkit.teamstats import box_score
+from acbkit.teamstats import ratings as team_ratings
 from acbkit.window import orient
 
 log = logging.getLogger("app.build")
@@ -297,6 +300,60 @@ class Build:
             .join(closest, on="shotId", how="left")
             .join(self._xfg(), on="shotId", how="left")
             .sort("gameId", "period", "startFrame")
+        )
+
+    def teamstats(self) -> pl.DataFrame:
+        """Per-team per-game box-score ratings and rim/midrange shooting."""
+        ratings = team_ratings(box_score(self.handle))
+        location = pl.col("location")
+        zone_shots = self.handle.field_goal_attempts.select(
+            "gameId",
+            teamId="offTeamId",
+            zone=court_zone(location.list.get(0), location.list.get(1)).cast(pl.String),
+            outcome="outcome",
+        )
+        midrange = pl.col("zone").is_in(
+            tuple(zone for zone in COURT_ZONES if zone.endswith("two"))
+        )
+        zones = zone_shots.group_by("gameId", "teamId").agg(
+            rimFgm=pl.when(pl.col("zone") == "ra")
+            .then(pl.col("outcome").cast(pl.UInt32))
+            .otherwise(0)
+            .sum(),
+            rimFga=(pl.col("zone") == "ra").sum(),
+            midrangeFgm=pl.when(midrange)
+            .then(pl.col("outcome").cast(pl.UInt32))
+            .otherwise(0)
+            .sum(),
+            midrangeFga=midrange.sum(),
+        )
+        return (
+            ratings.join(zones, on=["gameId", "teamId"], how="left")
+            .with_columns(
+                rimPct=pl.col("rimFgm") / pl.col("rimFga"),
+                midrangePct=pl.col("midrangeFgm") / pl.col("midrangeFga"),
+            )
+            .select(
+                "gameId",
+                "teamId",
+                "fgm",
+                "fga",
+                "fgPct",
+                "fg3m",
+                "fg3a",
+                "fg3Pct",
+                "rimFgm",
+                "rimFga",
+                "efg",
+                "tovPct",
+                "orbPct",
+                "ftRate",
+                "rimPct",
+                "midrangeFgm",
+                "midrangeFga",
+                "midrangePct",
+            )
+            .sort("gameId", "teamId")
         )
 
     def _xfg(self) -> pl.DataFrame:
@@ -688,6 +745,7 @@ TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "teams": Build.teams,
     "players": Build.players_by_game,
     "shots": Build.shots,
+    "teamstats": Build.teamstats,
     "typicals": Build.typicals,
     "quarters": Build.quarters,
     "timeline": Build.timeline,

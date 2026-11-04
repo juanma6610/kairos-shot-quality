@@ -1,11 +1,14 @@
 # Streamlit's own widgets, in the app's palette (`app/palette.py`): keep in step.
 [theme]
 base = "dark"
-primaryColor = "#3987e5"
+primaryColor = "#00C800"
 backgroundColor = "#14161a"
 secondaryBackgroundColor = "#1b1e23"
 textColor = "#ece9e2"
 font = "Barlow, sans-serif"
+
+[client]
+toolbarMode = "minimal"
 
 [server]
 headless = true

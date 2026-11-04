@@ -54,10 +54,10 @@ _LANE_EVENTS, _LANE_PHASE, _LANE_ALIGN = 2.55, 1.5, 0.5
 _ACTIONS = ("pick", "handoff", "off_ball_screen", "drive", "post", "isolation")
 _OUTCOMES = ("shot", "turnover", "foul", "rebound", "timeout")
 _PRETTY = {"off_ball_screen": "screen", "free_throw": "free throw"}
-#: Phases, in order, each a step of one ramp: later is lighter on the dark surface.
+#: Phases, in order, each a step of one ramp.
 _PHASES = ("transition", "advance", "set", "late", "finish")
-_PHASE_FILL = ["#262930", "#2e323a", "#373c45", "#414751", "#4b525d"]
-_ALIGNED, _UNSTRUCTURED = "rgba(57, 135, 229, 0.28)", "#2e323a"
+_PHASE_FILL = palette.PHASE_FILL
+_ALIGNED, _UNSTRUCTURED = palette.ALIGNED, palette.UNSTRUCTURED
 
 
 def render(s: nav.State) -> None:
@@ -106,14 +106,6 @@ def render(s: nav.State) -> None:
                 game=chance["gameId"],
                 team=chance["offTeamId"],
             )
-        st.caption(
-            "The button plays and pauses; drag the slider to scrub, the cursor on the strip "
-            "shows where the replay is. Dotted lines: who guards whom. White rings: the "
-            "players in the action under way, named on the clock line. The strip: the "
-            "play's events in seconds of play, its phase and its alignment, read from "
-            "positions alone. Click a shot to open it."
-            + ("" if frames.height else " No tracking in play for this play.")
-        )
     with c_panel:
         _panel(chance, events)
     _similar(chance, chances)

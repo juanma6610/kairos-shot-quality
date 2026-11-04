@@ -1,16 +1,14 @@
-"""Colours, chrome and type for every view, from one validated palette.
+"""Colours, chrome and type for every view, from SkillCorner's viz palette.
 
-A film room, not a dashboard: dark surfaces so the court carries the light, one
-warm floor, two team hues and one ball colour. Shot quality is magnitude, so it
-takes one hue, dark to light on these surfaces. "Us" and "them" are identity,
-so they take the first two categorical slots in a fixed order; on the court the
-same two hues mean attack and defence, never home and away.
+The source colors are in `SkillCorner/skillcornerviz`'s
+`skillcorner_colors.py`: pitch green, digital-pitch green, secondary hues and
+innovation grey.
 
 `.streamlit/config.toml` repeats the surface and ink values for Streamlit's own
 widgets; keep the two in step.
 """
 
-# Surfaces and ink, dark mode.
+# Neutral charcoal surfaces keep SkillCorner colors to accents and data.
 PAGE = "#14161a"
 SURFACE = "#1b1e23"
 RAISED = "#22262c"
@@ -20,31 +18,28 @@ MUTED = "#8a877e"
 GRID = "#2a2d33"
 AXIS = "#3a3d44"
 
-#: Categorical slots 1 and 2, stepped for a dark surface: the team under
-#: inspection, and its opponent.
-US = "#3987e5"
-THEM = "#d95926"
+#: Team identity: the team under inspection, and its opponent.
+US = "#00C800"
+THEM = "#4D5CFF"
 #: On the court: attack, defence and the ball.
-ATTACK = "#3987e5"
-DEFENCE = "#d95926"
-BALL = "#eda100"
+ATTACK = "#00C800"
+DEFENCE = "#4D5CFF"
+BALL = "#FFA324"
 #: The ten-game typical, drawn behind everything.
 TYPICAL = "#8a877e"
 TYPICAL_BAND = "rgba(138, 135, 126, 0.18)"
 #: Dimmed players and trails: the team hue at reduced opacity.
-ATTACK_DIM = "rgba(57, 135, 229, 0.38)"
-DEFENCE_DIM = "rgba(217, 89, 38, 0.38)"
+ATTACK_DIM = "rgba(0, 200, 0, 0.38)"
+DEFENCE_DIM = "rgba(77, 92, 255, 0.38)"
 
-#: Sequential blue ramp for shot quality as P(make), steps 600 to 150: on a dark
-#: surface the low end recedes into it and the high end comes forward.
+#: Neutral grey at low quality, then SkillCorner greens up to ultra green.
 QUALITY_RAMP = [
-    "#184f95",
-    "#256abf",
-    "#3987e5",
-    "#5598e7",
-    "#6da7ec",
-    "#9ec5f4",
-    "#b7d3f6",
+    "#E5645A",
+    "#EB8A52",
+    "#EDB655",
+    "#CFCF5E",
+    "#8FD16A",
+    "#4CC273",
 ]
 QUALITY_SCALE = [[i / (len(QUALITY_RAMP) - 1), c] for i, c in enumerate(QUALITY_RAMP)]
 
@@ -52,9 +47,16 @@ QUALITY_SCALE = [[i / (len(QUALITY_RAMP) - 1), c] for i, c in enumerate(QUALITY_
 #: surface as the neutral midpoint, for the control disc.
 CONTROL_SCALE = [[0.0, DEFENCE], [0.5, "#383835"], [1.0, ATTACK]]
 
-#: The court: a warm floor, lines a shade above it.
-COURT_FLOOR = "#2b2622"
-COURT_LINE = "#8a8378"
+#: Play timeline phase and alignment fills, ordered from shadow to highlight.
+PHASE_FILL = ["#262930", "#2e323a", "#373c45", "#414751", "#4b525d"]
+ALIGNED = "rgba(0, 200, 0, 0.22)"
+UNSTRUCTURED = "#2e323a"
+
+#: Hardwood courts use dark painted lines for contrast.
+COURT_FLOOR = "#e2dbd2"
+
+
+COURT_LINE = "#735A3B"
 COURT_LINE_WIDTH = 1.5
 
 #: Barlow for everything, its condensed cut for headings and the big numbers.

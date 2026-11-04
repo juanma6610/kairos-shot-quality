@@ -64,23 +64,42 @@ bookmarked, sent to a colleague and reproduced by the video script.
 Colours: attack and defence, as `acbkit.viz`, never home and away. The team under
 inspection is the attack on its own shots and the defence on the opponent's.
 
-Look: a film room, not a dashboard. Dark surfaces so the court carries the light,
-one warm floor, Barlow for type with its condensed cut for headings and the big
-numbers, stat tiles with a small-caps label and the comparison under the number.
-`app/palette.py` holds every colour; `.streamlit/config.toml` repeats the surfaces
-and ink for Streamlit's own widgets; `app/style.py` is the stylesheet.
+Look: charcoal surfaces with SkillCorner's green, blue and orange as accents.
+Shot quality moves from neutral grey to the ultra-green highlight. Barlow for
+type with its condensed cut for headings and the big numbers; stat tiles use a
+small-caps label and the comparison under the number. `app/palette.py` holds
+every colour;
+`.streamlit/config.toml` repeats the surfaces and ink for Streamlit's own
+widgets; `app/style.py` is the stylesheet.
 
 ## Views
 
-### Game — "what quality of shot did we take, and allow?"
+### Game — "how did each team shoot?"
 
-- **Court**: half court, every field-goal attempt of the selected team as the
-  attack, mirrored onto the same hoop. Colour: shot quality on a sequential scale.
-  Marker: filled made, hollow missed. Hover: shooter, quarter and clock, quality,
-  result. Toggle: taken / allowed.
-- **Numbers**: quality taken and quality allowed (mean P(make) over the shots), each
-  against the ten-game typical; points over expectation for and against (points
-  scored minus points expected from the same quality), each against 0. Four.
+- **Match picker**: previous / next through the games by date, wrapping from first
+  to last and last to first, with a jump-to-game picker for larger jumps. A compact
+  scoreboard shows the home and away labels, team logos, and scores; the winning
+  score gets a subtle SkillCorner-green highlight.
+- **Courts**: two mirrored half courts, one per team, so both offences are visible
+  together regardless of which end they attacked. A dot is a make; an X is a miss.
+  More vivid green means higher SkillCorner shot quality. Hover: shooter, quarter and clock,
+  quality, result. Each court has an All / Makes / Misses filter above it, with the
+  selected option highlighted in SkillCorner green. Each team name is paired with its
+  locally bundled logo by team ID;
+  logo sources are recorded in `app/assets/team-logos/SOURCES.csv`, with initials as
+  a fallback. The court floor is light hardwood; the app does not fetch logos at
+  runtime.
+- **Numbers**: each team has its mean shot quality against the ten-game typical,
+  and points over expectation (points scored minus points expected from the same
+  quality), against zero.
+- **Game context**: each court has an independent Stats control. While closed, its
+  chart uses the full width; opening it places the compact stats panel beside the
+  chart, with that team's logo in the panel. The cards compare the team's overall
+  FG%, 3P%, at-rim FG%, midrange FG%, and four factors (eFG%, turnover rate, offensive
+  rebound rate, free-throw rate). Rim means the restricted area; midrange means
+  two-point zones outside the paint.
+- **Player grades**: compact top-five leaderboards flank the two courts, with
+  placeholder scores ready for the metric still to be implemented.
 - **Click a shot** → Shot view.
 
 Which quality to colour by: SkillCorner's `shotQuality` ships on every located

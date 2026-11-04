@@ -254,17 +254,6 @@ def release_frame(
                 line={"width": 2, "color": palette.DEFENCE},
             )
         )
-        fig.add_annotation(
-            x=float(u.mean()),
-            y=float(v.mean()),
-            text=f"{closest['timeToReach']:.1f} s",
-            showarrow=False,
-            bgcolor=palette.SURFACE,
-            bordercolor=palette.DEFENCE,
-            borderwidth=1,
-            borderpad=3,
-            font={"color": palette.INK, "size": 12},
-        )
 
     spotlight = [shooter["playerId"]] + ([closest["playerId"]] if closest else [])
     for attack, color, dim in (

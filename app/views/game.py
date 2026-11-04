@@ -3,8 +3,7 @@
 The court shows every attempt of the team under inspection, taken or allowed,
 coloured by SkillCorner's shot quality (shipped on every located shot; ours sits
 beside it on the Shot view). Four numbers beside it, each against the ten-game
-typical or against expectation; one line below, quality by quarter. A click on a
-shot opens it.
+typical or against expectation. A click on a shot opens it.
 """
 
 from __future__ import annotations
@@ -24,11 +23,7 @@ MARKER = 12
 
 
 def render(s: nav.State) -> None:
-    games, shots, quarters = (
-        data.table("games"),
-        data.table("shots"),
-        data.table("quarters"),
-    )
+    games, shots = data.table("games"), data.table("shots")
 
     rows = games.sort("dateTime").to_dicts()
     ids = [r["gameId"] for r in rows]
@@ -90,23 +85,6 @@ def render(s: nav.State) -> None:
 
     with c_numbers:
         _numbers(taken, allowed, typical, opponent)
-
-    st.plotly_chart(
-        quarter_line(quarters, game_id, team_id),
-        config={"displayModeBar": False},
-        width="stretch",
-    )
-    st.caption(
-        "Lines: shot quality of attempts taken and allowed each quarter, "
-        "mean P(make). Band: the middle half of every team's quarters in the ten games."
-    )
-
-    with st.expander("The shots, as a table"):
-        st.dataframe(
-            _table(taken if side == "taken" else allowed),
-            hide_index=True,
-            width="stretch",
-        )
 
 
 # --------------------------------------------------------------------- numbers
@@ -264,122 +242,3 @@ def _selected(event, df: pl.DataFrame) -> str | None:
     part = df.filter(pl.col("outcome") == made)
     i = p.get("point_index", p.get("point_number"))
     return part["shotId"][i] if i is not None and i < part.height else None
-
-
-def _table(df: pl.DataFrame) -> pl.DataFrame:
-    return df.sort("period", "gameClock", descending=[False, True]).select(
-        quarter=pl.col("period"),
-        clock=pl.col("gameClock").map_elements(clock, return_dtype=pl.String),
-        shooter="shooterName",
-        zone="zone",
-        type="shotType",
-        result=pl.when("outcome").then(pl.lit("made")).otherwise(pl.lit("missed")),
-        points="points",
-        quality=(100 * pl.col("shotQuality")).round(0),
-        ours=(100 * pl.col("xfg")).round(0),
-        defender_ft=pl.col("closestDist").round(1),
-    )
-
-
-# --------------------------------------------------------------- quarter line
-
-
-def _period_label(p: int) -> str:
-    return f"Q{p}" if p <= 4 else f"OT{p - 4}" if p > 5 else "OT"
-
-
-def quarter_line(quarters: pl.DataFrame, game_id: int, team_id: int) -> go.Figure:
-    """Quality taken against quality allowed, per period, on the ten-game band."""
-    mine = quarters.filter(
-        pl.col("gameId") == game_id, pl.col("teamId") == team_id
-    ).sort("period")
-    band = (
-        quarters.group_by("period")
-        .agg(
-            lo=pl.col("taken").quantile(0.25),
-            hi=pl.col("taken").quantile(0.75),
-            typical=pl.col("typical").first(),
-        )
-        .sort("period")
-        .filter(pl.col("period").is_in(mine["period"].implode()))
-    )
-    labels = [_period_label(p) for p in mine["period"].to_list()]
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=labels,
-            y=band["hi"],
-            mode="lines",
-            line={"width": 0},
-            hoverinfo="skip",
-            showlegend=False,
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=labels,
-            y=band["lo"],
-            mode="lines",
-            line={"width": 0},
-            fill="tonexty",
-            fillcolor=palette.TYPICAL_BAND,
-            name="typical range",
-            hoverinfo="skip",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=labels,
-            y=band["typical"],
-            mode="lines",
-            line={"width": 1.5, "color": palette.TYPICAL},
-            name="typical",
-            hovertemplate="typical %{y:.0%}<extra></extra>",
-        )
-    )
-    for col, n, name, color in (
-        ("taken", "takenShots", "taken", palette.US),
-        ("allowed", "allowedShots", "allowed", palette.THEM),
-    ):
-        fig.add_trace(
-            go.Scatter(
-                x=labels,
-                y=mine[col],
-                mode="lines+markers",
-                name=name,
-                line={"width": 2, "color": color},
-                marker={
-                    "size": 9,
-                    "color": color,
-                    "line": {"width": 2, "color": palette.SURFACE},
-                },
-                customdata=mine[n].to_numpy(),
-                hovertemplate=name + " %{y:.0%} · %{customdata} shots<extra></extra>",
-            )
-        )
-    fig.update_layout(
-        height=260,
-        margin={"l": 40, "r": 10, "t": 10, "b": 30},
-        plot_bgcolor=palette.SURFACE,
-        paper_bgcolor=palette.SURFACE,
-        font={"family": palette.FONT, "color": palette.INK_SECONDARY},
-        legend={
-            "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.0,
-            "x": 0.0,
-            "font": {"color": palette.INK_SECONDARY},
-            "traceorder": "normal",
-        },
-        hovermode="x unified",
-    )
-    fig.update_xaxes(showgrid=False, linecolor=palette.AXIS, fixedrange=True)
-    fig.update_yaxes(
-        tickformat=".0%",
-        gridcolor=palette.GRID,
-        zeroline=False,
-        fixedrange=True,
-        range=[0.25, 0.75],
-        dtick=0.1,
-    )
-    return fig

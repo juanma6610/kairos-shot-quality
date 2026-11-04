@@ -94,7 +94,21 @@ FRAME_COLUMNS = (
     "ballY",
     "ballZ",
     "ballHandlerId",
+    "guardingId",
 )
+#: Per event table, the column naming the event's second participant, tried in
+#: order: the screener of a pick, the receiver of a pass, the defender closest
+#: to a shot. The timeline's `playerId` is the first.
+_PARTNERS: dict[str, tuple[str, ...]] = {
+    "picks": ("screenerId",),
+    "handoffs": ("receiverId", "ballhandlerId"),
+    "off_ball_screens": ("screenerId",),
+    "passes": ("receiverId",),
+    "closeouts": ("ballhandlerDefId",),
+    "shots": ("closestDefId",),
+    "fouls": ("fouledId",),
+    "turnovers": ("stealerId",),
+}
 #: Per event table, the columns a `label` reads and the label.
 _LABELS: dict[str, tuple[tuple[str, ...], pl.Expr]] = {
     "picks": (
@@ -389,9 +403,10 @@ class Build:
     # --------------------------------------------------------------- timeline
 
     def timeline(self) -> pl.DataFrame:
-        """`Tracked.timeline` with `playerName` and a plain `label` per event
+        """`Tracked.timeline` with `playerName`, a plain `label` per event
         (`_LABELS`: a pick's location and coverage, a drive's end, a pass's
-        completion, a shot's result), null where a table has none."""
+        completion, a shot's result) and `partnerId`, the event's second
+        participant (`_PARTNERS`); both null where a table has none."""
         available = self.handle.cache.event_tables()
         labels = [
             self.handle.events(table).select("id", label=expr)
@@ -406,6 +421,25 @@ class Build:
                 {"id": [], "label": []}, schema={"id": pl.String, "label": pl.String}
             )
         )
+        partners = []
+        for table, candidates in _PARTNERS.items():
+            if table not in available:
+                continue
+            columns = self.handle.events(table).columns
+            if column := next((c for c in candidates if c in columns), None):
+                partners.append(
+                    self.handle.events(table).select(
+                        "id", partnerId=pl.col(column).cast(pl.Int32)
+                    )
+                )
+        partner = (
+            pl.concat(partners)
+            if partners
+            else pl.DataFrame(
+                {"id": [], "partnerId": []},
+                schema={"id": pl.String, "partnerId": pl.Int32},
+            )
+        )
         return (
             self.handle.timeline.join(
                 self.players.select(playerId="playerId", playerName="name"),
@@ -413,6 +447,7 @@ class Build:
                 how="left",
             )
             .join(label, on="id", how="left")
+            .join(partner, on="id", how="left")
             .with_columns(pl.col("type").cast(pl.String))
         )
 

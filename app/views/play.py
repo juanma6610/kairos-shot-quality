@@ -28,6 +28,21 @@ TRAIL_SECONDS = 1.0
 _PLAYBACK_HZ = 12.5
 _TRACKING_HZ = 25
 MARKER, BALL = 14, 9
+#: Tracking frames an instantaneous event stays highlighted: 0.8 s.
+_HOLD_FRAMES = 20
+#: Events whose participants light up while they happen, and whose names join the
+#: clock line while they do (passes light up but stay off the line: too many).
+_HIGHLIGHT = (
+    "pick",
+    "handoff",
+    "off_ball_screen",
+    "drive",
+    "post",
+    "isolation",
+    "shot",
+    "pass",
+)
+_QUIET = ("pass",)
 #: Where the strip's x axis starts, as a share of the figure's width: the lane
 #: names and the play and pause buttons sit in the gap to its left.
 _STRIP_LEFT = 0.17
@@ -92,9 +107,11 @@ def render(s: nav.State) -> None:
                 team=chance["offTeamId"],
             )
         st.caption(
-            "Play, pause and drag the slider to scrub; the cursor on the strip shows where "
-            "the replay is. The strip: the play's events in seconds of play, its phase and "
-            "its alignment, read from positions alone. Click a shot to open it."
+            "The button plays and pauses; drag the slider to scrub, the cursor on the strip "
+            "shows where the replay is. Dotted lines: who guards whom. White rings: the "
+            "players in the action under way, named on the clock line. The strip: the "
+            "play's events in seconds of play, its phase and its alignment, read from "
+            "positions alone. Click a shot to open it."
             + ("" if frames.height else " No tracking in play for this play.")
         )
     with c_panel:
@@ -143,8 +160,10 @@ def _events(chance: dict) -> pl.DataFrame:
 def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figure:
     """The court above, the strip below, one figure.
 
-    Each animation frame replaces the first five traces: the two teams' trails,
-    the players and the ball, the clock, and the cursor on the strip. The strip's
+    Each animation frame replaces the first six traces: the two teams' trails,
+    the matchup lines, the players and the ball, the clock, and the cursor on the
+    strip. While an event happens its participants are ringed in white and its
+    name joins the clock line. The strip's
     own marks are static traces after those. Frames are plain dicts, not Plotly
     objects, which is what makes a few hundred of them quick, and nothing in a
     frame touches the layout, so the browser need not redraw it.
@@ -183,7 +202,7 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
         margin={"l": 0, "r": 8, "t": 0, "b": 70},
     )
 
-    steps = _steps(frames, chance["startFrame"])
+    steps = _steps(frames, chance["startFrame"], events)
     if steps:
         fig.add_traces(steps[0]["data"])
     else:  # nothing to replay: the strip alone, with an empty cursor
@@ -191,6 +210,7 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
             [
                 _trail([], [], palette.ATTACK_DIM),
                 _trail([], [], palette.DEFENCE_DIM),
+                _matchups([], []),
                 _cursor(None),
                 _cursor(None),
                 _cursor(None),
@@ -210,7 +230,8 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
             updatemenus=[
                 {
                     "type": "buttons",
-                    "showactive": False,
+                    "showactive": True,
+                    "active": -1,
                     "x": 0.0,
                     "y": -0.015,
                     "xanchor": "left",
@@ -220,9 +241,10 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
                     "bgcolor": palette.SURFACE,
                     "bordercolor": palette.AXIS,
                     "font": {"color": palette.INK, "family": palette.FONT, "size": 12},
+                    # One button: `args` plays, `args2` (its active state) pauses.
                     "buttons": [
                         {
-                            "label": "▶",
+                            "label": "▶ ❚❚",
                             "method": "animate",
                             "args": [
                                 None,
@@ -232,8 +254,8 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
                                     "transition": {"duration": 0},
                                 },
                             ],
+                            "args2": [[None], still],
                         },
-                        {"label": "❚❚", "method": "animate", "args": [[None], still]},
                     ],
                 }
             ],
@@ -267,11 +289,38 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
     return fig
 
 
-def _steps(frames: pl.DataFrame, start_frame: int) -> list[dict]:
-    """One Plotly frame per playback step, as dicts: trails, players and ball,
-    the clock, and the strip cursor; plus the step's clock `label`."""
+def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list[dict]:
+    """One Plotly frame per playback step, as dicts: trails, matchup lines,
+    players and ball, the clock, and the strip cursor; plus the step's clock
+    `label`. `events` says who to ring and what to name on each step."""
     if frames.is_empty():
         return []
+    live = events.filter(pl.col("type").is_in(_HIGHLIGHT))
+    e_start = live["startFrame"].to_numpy()
+    e_end = np.maximum(
+        live["endFrame"].fill_null(live["startFrame"]).to_numpy(),
+        e_start + _HOLD_FRAMES,
+    )
+    e_name = [
+        f"{t} {lab}".strip()
+        for t, lab in zip(live["pretty"], live["label"].fill_null(""), strict=True)
+    ]
+    e_quiet = live["type"].is_in(_QUIET).to_numpy()
+    e_who = [
+        [p for p in pair if p is not None]
+        for pair in zip(
+            live["playerId"].to_list(),
+            live["partnerId"].to_list()
+            if "partnerId" in live.columns
+            else [None] * live.height,
+            strict=True,
+        )
+    ]
+    guard = (
+        frames["guardingId"].fill_null(-1).to_numpy()
+        if "guardingId" in frames.columns
+        else np.full(frames.height, -1)
+    )
     trail_n = round(TRAIL_SECONDS * _PLAYBACK_HZ)
     idx = frames["frameIdx"].to_numpy()
     starts = np.flatnonzero(np.diff(idx, prepend=-1))
@@ -311,6 +360,20 @@ def _steps(frames: pl.DataFrame, start_frame: int) -> list[dict]:
         ringed = (
             (pid == handler) if handler is not None else np.zeros(b - a, dtype=bool)
         )
+        # Matchups: each defender to the attacker they guard, where both are on court.
+        where = {int(pid[i]): (float(x[i]), float(y[i])) for i in range(b - a)}
+        mx, my = [], []
+        for i in range(b - a):
+            g = int(guard[a + i])
+            if g >= 0 and g in where:
+                mx += [float(x[i]), where[g][0], None]
+                my += [float(y[i]), where[g][1], None]
+        # Events under way on this frame: their participants light up.
+        frame_idx = int(cols["frameIdx"][a])
+        active = np.flatnonzero((e_start <= frame_idx) & (frame_idx <= e_end))
+        involved = {p for k in active for p in e_who[k]}
+        lit = np.isin(pid, list(involved)) if involved else np.zeros(b - a, dtype=bool)
+        names = [e_name[k] for k in active if not e_quiet[k]]
         label = f"Q{cols['period'][a]} {clock(float(cols['gameClock'][a]))}"
         shot_clock = cols["shotClock"][a]
         caption = label + (
@@ -318,14 +381,17 @@ def _steps(frames: pl.DataFrame, start_frame: int) -> list[dict]:
             if shot_clock is not None and not np.isnan(shot_clock)
             else ""
         )
+        if names:
+            caption += " · " + " + ".join(dict.fromkeys(names)).upper()
         out.append(
             {
                 "name": str(len(out)),
                 "label": label,
-                "traces": [0, 1, 2, 3, 4],
+                "traces": [0, 1, 2, 3, 4, 5],
                 "data": [
                     _trail(*trails[True], palette.ATTACK_DIM),
                     _trail(*trails[False], palette.DEFENCE_DIM),
+                    _matchups(mx, my),
                     {
                         "type": "scatter",
                         "mode": "markers+text",
@@ -338,14 +404,22 @@ def _steps(frames: pl.DataFrame, start_frame: int) -> list[dict]:
                             "family": palette.FONT,
                         },
                         "marker": {
-                            "size": [MARKER] * (b - a) + [BALL],
+                            "size": [MARKER + 4 if on else MARKER for on in lit]
+                            + [BALL],
                             "color": [
                                 palette.ATTACK if t else palette.DEFENCE for t in attack
                             ]
                             + [palette.BALL],
                             "line": {
-                                "width": [3 if r else 1 for r in ringed] + [1],
-                                "color": [palette.BALL] * (b - a) + [palette.PAGE],
+                                "width": [
+                                    4 if on else 3 if r else 1
+                                    for on, r in zip(lit, ringed, strict=True)
+                                ]
+                                + [1],
+                                "color": [
+                                    palette.INK if on else palette.BALL for on in lit
+                                ]
+                                + [palette.PAGE],
                             },
                         },
                         "customdata": [
@@ -384,6 +458,19 @@ def _trail(xs: list, ys: list, color: str) -> dict:
         "x": xs,
         "y": ys,
         "line": {"width": 2, "color": color},
+        "hoverinfo": "skip",
+        "showlegend": False,
+    }
+
+
+def _matchups(xs: list, ys: list) -> dict:
+    """Dotted lines from each defender to the attacker they guard."""
+    return {
+        "type": "scatter",
+        "mode": "lines",
+        "x": xs,
+        "y": ys,
+        "line": {"width": 1.2, "color": palette.MUTED, "dash": "dot"},
         "hoverinfo": "skip",
         "showlegend": False,
     }

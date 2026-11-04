@@ -46,6 +46,8 @@ _REQUIRED = {
     "similar": ("chanceId", "otherChanceId"),
     "shots": ("xfg", "closestDefTime", "chanceId"),
     "players": ("jersey",),
+    "timeline": ("partnerId",),
+    "frames": ("guardingId",),
 }
 
 
@@ -54,6 +56,11 @@ def stale() -> dict[str, list[str]]:
     out = {}
     for table, columns in _REQUIRED.items():
         path = app_dir() / f"{table}.parquet"
+        if table == "frames":  # one file per game: any one carries the schema
+            files = sorted((app_dir() / "frames").glob("*.parquet"))
+            if not files:
+                continue
+            path = files[0]
         if path.exists():
             have = set(pl.read_parquet_schema(path))
             if gone := [c for c in columns if c not in have]:

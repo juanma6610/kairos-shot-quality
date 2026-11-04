@@ -81,8 +81,6 @@ and ink for Streamlit's own widgets; `app/style.py` is the stylesheet.
 - **Numbers**: quality taken and quality allowed (mean P(make) over the shots), each
   against the ten-game typical; points over expectation for and against (points
   scored minus points expected from the same quality), each against 0. Four.
-- **Below**: one line per quarter, quality taken against quality allowed, with the
-  ten-game typical as a band.
 - **Click a shot** → Shot view.
 
 Which quality to colour by: SkillCorner's `shotQuality` ships on every located
@@ -121,8 +119,12 @@ The unit is SkillCorner's chance, the play a coach means: a possession survives 
 offensive rebound and can hold two plays; a chance ends at the shot or turnover.
 
 - **Court**: full court, the chance as a Plotly animation at 12.5 Hz (every
-  second frame): ten players, the ball, one-second trails, the ball handler ringed.
-  Play, pause and scrub are client side.
+  second frame): ten players, the ball, one-second trails, the ball handler ringed
+  in the ball's colour, dotted lines from each defender to the attacker they guard
+  (`guardingId`). While an event happens, its participants (the timeline's
+  `playerId` and `partnerId`: screener, receiver, closest defender) are ringed in
+  white and its name joins the clock line. One button plays and pauses; the
+  slider scrubs; all client side.
 - **Strip** under the court, in the same figure, in seconds of the play: markers
   for each event from `Tracked.timeline` (pick, handoff, drive, pass, shot, foul,
   rebound), a band for the phase (`Playbook.phases`: transition, advance, set, late,

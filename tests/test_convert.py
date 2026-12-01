@@ -7,9 +7,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from acbkit.convert import _stale, convert
-from acbkit.paths import CACHE_VERSION, Cache, Source
-from acbkit.schema import BALL_STATES
+from kairoskit.convert import _stale, convert
+from kairoskit.paths import CACHE_VERSION, Cache, Source
+from kairoskit.schema import BALL_STATES
 from tests.conftest import (
     AWAY_PLAYERS,
     DEAD_FRAMES,
@@ -307,7 +307,7 @@ def test_in_play_is_stamped_once_per_frame(mini_cache):
 
 
 def test_a_stopped_clock_or_a_gap_is_not_play():
-    from acbkit.convert import _with_in_play
+    from kairoskit.convert import _with_in_play
 
     frames = pl.LazyFrame(
         {
@@ -356,7 +356,7 @@ def test_players_and_ball_carry_the_same_frame_facts(mini_cache):
 
 
 def test_stamp_spans_honours_its_boundary():
-    from acbkit.window import stamp_spans
+    from kairoskit.window import stamp_spans
 
     frames = pl.LazyFrame({"period": [1] * 5, "frameIdx": [0, 1, 2, 3, 4]})
     spans = pl.LazyFrame({"period": [1], "startFrame": [1], "endFrame": [3], "v": [7]})
@@ -371,7 +371,7 @@ def test_stamp_spans_honours_its_boundary():
 
 
 def test_stamp_spans_refuses_an_unknown_boundary():
-    from acbkit.window import WindowError, stamp_spans
+    from kairoskit.window import WindowError, stamp_spans
 
     frames = pl.LazyFrame({"period": [1], "frameIdx": [0]})
     spans = pl.LazyFrame({"period": [1], "startFrame": [0], "endFrame": [1], "v": [7]})
@@ -382,7 +382,7 @@ def test_stamp_spans_refuses_an_unknown_boundary():
 def test_a_zero_length_possession_ends_with_its_last_chance():
     """A period's last possession ships zero-length; its chance runs on. The middle
     one's chance runs past the next possession, so it is capped there."""
-    from acbkit.convert import _extend_empty_possessions
+    from kairoskit.convert import _extend_empty_possessions
 
     possessions = pl.DataFrame(
         {
@@ -445,7 +445,7 @@ def test_ball_state_from_touches_then_shots(mini_cache):
 
 
 def test_held_beats_in_the_air_and_the_later_span_wins(tmp_path):
-    from acbkit.convert import _with_ball_state
+    from kairoskit.convert import _with_ball_state
 
     cache = Cache(tmp_path)
     cache.ensure()
@@ -525,7 +525,7 @@ def test_every_key_has_one_type_across_the_cache(mini_cache):
 
 
 def test_the_cli_converts_and_prints_where(mini, tmp_path, capsys):
-    from acbkit.convert import main
+    from kairoskit.convert import main
 
     out = tmp_path / "cli-cache"
     assert (
@@ -546,7 +546,7 @@ def test_the_cli_converts_and_prints_where(mini, tmp_path, capsys):
 
 
 def test_the_cli_reports_a_missing_source_instead_of_raising(tmp_path, capsys):
-    from acbkit.convert import main
+    from kairoskit.convert import main
 
     assert (
         main(["--source", str(tmp_path / "nowhere"), "--cache", str(tmp_path / "c")])

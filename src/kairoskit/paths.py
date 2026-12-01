@@ -32,7 +32,7 @@ AGGREGATES = ("shots", "drives", "picks")
 
 _SEASON = "20252026"  # the only season delivered; in both file names
 _DIRNAME = "opendata-basketball"
-_ENV_SOURCE, _ENV_CACHE, _APP = "ACBKIT_DATA", "ACBKIT_CACHE", "acbkit"
+_ENV_SOURCE, _ENV_CACHE, _APP = "kairoskit_DATA", "kairoskit_CACHE", "kairoskit"
 
 
 class DataNotFoundError(FileNotFoundError):
@@ -160,12 +160,12 @@ class Cache:
         found = self.version()
         if found is None:
             raise CacheError(
-                f"No usable cache at {self.root}. Run `python -m acbkit.convert`."
+                f"No usable cache at {self.root}. Run `python -m kairoskit.convert`."
             )
         if found != CACHE_VERSION:
             raise CacheError(
                 f"Cache at {self.root} is version {found}, need {CACHE_VERSION}. "
-                f"Run `python -m acbkit.convert --force`."
+                f"Run `python -m kairoskit.convert --force`."
             )
 
 
@@ -191,7 +191,7 @@ def source(path: str | os.PathLike[str] | None = None) -> Source:
     raise DataNotFoundError(
         "No opendata-basketball checkout found. Looked in:\n  "
         + "\n  ".join(map(str, tried))
-        + f"\nSet ${_ENV_SOURCE}, pass path=, or run `python -m acbkit.fetch`."
+        + f"\nSet ${_ENV_SOURCE}, pass path=, or run `python -m kairoskit.fetch`."
     )
 
 

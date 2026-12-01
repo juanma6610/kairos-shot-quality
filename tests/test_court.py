@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.court import (
+from kairoskit.court import (
     FIBA,
     Court,
     angle,
@@ -133,7 +133,7 @@ def test_grid_rounds_the_step_to_fit_and_reshapes_to_an_image():
 
 
 def test_spots_sit_where_their_names_say():
-    from acbkit.court import spots
+    from kairoskit.court import spots
 
     s = spots()
     assert len(s) == 13

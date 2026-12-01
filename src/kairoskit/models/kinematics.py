@@ -30,9 +30,9 @@ from functools import cached_property
 import numpy as np
 import polars as pl
 
-from acbkit.court import FT_PER_M, distance
-from acbkit.models.model import Model
-from acbkit.window import FPS
+from kairoskit.court import FT_PER_M, distance
+from kairoskit.models.model import Model
+from kairoskit.window import FPS
 
 __all__ = [
     "ACCELERATION_TIME",
@@ -494,7 +494,7 @@ def _runs(
     A run never crosses a segment, and a null in `on` ends it: an effort that
     passes through a masked frame is split, not bridged. Columns: the player and
     game keys, `startFrame` and `endFrame` (inclusive, like the event tables, so a
-    run can go straight into `acbkit.window.windows`), `frames`, `duration` in
+    run can go straight into `kairoskit.window.windows`), `frames`, `duration` in
     seconds, `inPlay` (the run started with the ball live) when the frames carry
     it, and one column per `summary` expression, aggregated over the run.
     A `peak` is sensitive to single-frame spikes; a sum or a mean is not.

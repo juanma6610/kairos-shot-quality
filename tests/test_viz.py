@@ -5,8 +5,8 @@ import polars as pl
 import pytest
 from mplbasketball.court_params import _get_court_params_in_desired_units
 
-from acbkit.court import FIBA
-from acbkit.viz import (
+from kairoskit.court import FIBA
+from kairoskit.viz import (
     centroid,
     control,
     court,

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from acbkit.load import Tracked
+from kairoskit.load import Tracked
 
 __all__ = ["COUNTS", "box_score", "ratings", "totals"]
 

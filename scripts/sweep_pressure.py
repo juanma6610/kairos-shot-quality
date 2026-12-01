@@ -1,4 +1,4 @@
-"""Choose PRESSURE_HALF for `acbkit.models.matchups.Matchups.pressure`.
+"""Choose PRESSURE_HALF for `kairoskit.models.matchups.Matchups.pressure`.
 
     uv run python scripts/sweep_pressure.py
 
@@ -13,9 +13,9 @@ attacker `guardingId` names, and how pressure differs between the two.
 
 import polars as pl
 
-from acbkit.load import season
-from acbkit.models.matchups import Matchups
-from acbkit.window import orient
+from kairoskit.load import season
+from kairoskit.models.matchups import Matchups
+from kairoskit.window import orient
 
 PARTS = ("distance", "relative", "lane", "basketLine", "speedDiff")
 

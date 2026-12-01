@@ -1,5 +1,5 @@
 """Choose LOOSE_FIT, FIT_SIGMA, STAY_RATE, PRIMARY_WINDOW and OFF_PRIMARY_COST for
-`acbkit.models.playbook.Playbook.alignments`.
+`kairoskit.models.playbook.Playbook.alignments`.
 
     uv run python scripts/sweep_playbook.py
 
@@ -26,10 +26,10 @@ change.
 import numpy as np
 import polars as pl
 
-from acbkit.court import spots
-from acbkit.load import season
-from acbkit.models.model import best_pairing
-from acbkit.models.playbook import (
+from kairoskit.court import spots
+from kairoskit.load import season
+from kairoskit.models.model import best_pairing
+from kairoskit.models.playbook import (
     ALIGNMENTS,
     FIT_SIGMA,
     LOOSE_FIT,
@@ -37,7 +37,7 @@ from acbkit.models.playbook import (
     TEMPLATES,
     Playbook,
 )
-from acbkit.window import FPS, orient
+from kairoskit.window import FPS, orient
 
 SIGMAS = (5.0, 8.0, 12.0, 16.0)
 STAYS = (0.998, 0.999, 0.9995)

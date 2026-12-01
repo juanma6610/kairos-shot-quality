@@ -29,9 +29,9 @@ import numpy as np
 import polars as pl
 from scipy.optimize import linear_sum_assignment
 
-from acbkit.court import FIBA
-from acbkit.load import season
-from acbkit.window import FPS, orient
+from kairoskit.court import FIBA
+from kairoskit.load import season
+from kairoskit.window import FPS, orient
 
 FRAME = ["gameId", "period", "frameIdx"]
 HOOP = np.array([FIBA.hoop_x, FIBA.hoop_y])

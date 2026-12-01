@@ -1,7 +1,7 @@
 # Coaching interface — design
 
 An app for the coaching staff to inspect a game, a play and a shot. Project code
-under `app/`, built on `acbkit`. The rules from TODO.md apply throughout: one
+under `app/`, built on `kairoskit`. The rules from TODO.md apply throughout: one
 question per view, at most four numbers on screen, every number with a comparison
 and a plain label, the court at the centre, nothing claimed per player.
 
@@ -15,7 +15,7 @@ Streamlit alone, with matplotlib, loses the Play view: a scrub is a server round
 trip and a figure re-render, so playback stutters. Plotly fixes that one thing. Its
 animation frames play and scrub in the browser with no round trip, and its
 selection events give "click a shot" natively in Streamlit 1.35 and later.
-matplotlib stays for the exported video, through `acbkit.viz`, where quality
+matplotlib stays for the exported video, through `kairoskit.viz`, where quality
 matters and interaction does not.
 
 One command from a clean clone, with the cache built:
@@ -61,7 +61,7 @@ Navigation is a stack: Game → Shot → Play, with the breadcrumb at the top. T
 selected game, shot and possession live in the URL query string, so a view can be
 bookmarked, sent to a colleague and reproduced by the video script.
 
-Colours: attack and defence, as `acbkit.viz`, never home and away. The team under
+Colours: attack and defence, as `kairoskit.viz`, never home and away. The team under
 inspection is the attack on its own shots and the defence on the opponent's.
 
 Look: charcoal surfaces with SkillCorner's green, blue and orange as accents.
@@ -191,7 +191,7 @@ profiles. Sample counts accompany the plot; the tracked sample is small.
 ## Data
 
 The app never touches the tracking parquet. `app/build.py` writes its query tables
-to `cache/app/`, from `acbkit`:
+to `cache/app/`, from `kairoskit`:
 
 | file | one row per | columns |
 |---|---|---|
@@ -215,7 +215,7 @@ decode, the same work exp2 already does. Minutes, once.
 Only what the app would otherwise write twice.
 
 - `court.outline(court) -> dict[str, np.ndarray]`: the court's lines and arcs as
-  point arrays, backend-free. Plotly draws them as shapes here; `acbkit.viz` could
+  point arrays, backend-free. Plotly draws them as shapes here; `kairoskit.viz` could
   draw them with matplotlib instead of depending on mplbasketball's geometry; the
   video script draws them too. That is three users.
 - `viz.trajectories` must group by `eventId` as well as `playerId`: on a window of
@@ -228,7 +228,7 @@ strip are Plotly code that lives in `app/court.py`.
 
 ## The video
 
-A one-minute cut is a sequence of Shot and Play views rendered with `acbkit.viz`
+A one-minute cut is a sequence of Shot and Play views rendered with `kairoskit.viz`
 and `FuncAnimation` to MP4, driven by the same URLs the app uses, so what is shown
 on film is exactly what the app shows. `app/video.py`, after the three views work.
 

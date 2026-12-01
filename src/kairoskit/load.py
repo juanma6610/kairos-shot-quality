@@ -12,9 +12,9 @@ from functools import cached_property
 
 import polars as pl
 
-from acbkit.paths import Cache
-from acbkit.paths import cache as locate_cache
-from acbkit.window import (
+from kairoskit.paths import Cache
+from kairoskit.paths import cache as locate_cache
+from kairoskit.window import (
     FPS,
     WindowError,
     clock_seconds,
@@ -293,7 +293,7 @@ class Tracked:
         """Each game's sign per period per team: two rows per period, always opposite.
 
         The sign maps tracking's fixed camera frame onto the event frame, where the
-        attacked hoop is always at negative x. Pass it to `acbkit.window.orient`,
+        attacked hoop is always at negative x. Pass it to `kairoskit.window.orient`,
         which keys on `gameId` and so handles pooled and single-game frames alike.
         """
         return self._scope(pl.scan_parquet(self.cache.orientation())).collect()
@@ -443,7 +443,7 @@ class Season:
 
 
 def season(cache: Cache | None = None) -> Season:
-    """The default index: `$ACBKIT_CACHE`, else `./cache`."""
+    """The default index: `$kairoskit_CACHE`, else `./cache`."""
     return Season(cache or locate_cache())
 
 

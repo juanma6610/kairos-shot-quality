@@ -30,8 +30,8 @@ import numba
 import numpy as np
 import polars as pl
 
-from acbkit.court import spots
-from acbkit.models.model import (
+from kairoskit.court import spots
+from kairoskit.models.model import (
     _PAIRINGS,
     IS_ATTACK,
     PER_SIDE,
@@ -41,7 +41,7 @@ from acbkit.models.model import (
     viterbi,
     window_sum,
 )
-from acbkit.window import FPS, stamp_spans
+from kairoskit.window import FPS, stamp_spans
 
 __all__ = [
     "ACTIONS",

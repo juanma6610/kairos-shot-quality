@@ -5,7 +5,7 @@ where a test runs on fixtures in CI. Returns a report so `fetch` can raise on it
 and a test can assert on it.
 
 `check_source` inspects the raw checkout before `convert`; `check_cache` inspects
-what `convert` wrote, against `acbkit.schema`, before anything reads it.
+what `convert` wrote, against `kairoskit.schema`, before anything reads it.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from pathlib import Path
 
 import polars as pl
 
-from acbkit import schema
-from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, Source
+from kairoskit import schema
+from kairoskit.paths import AGGREGATES, CACHE_VERSION, Cache, Source
 
 __all__ = ["CacheReport", "SourceReport", "check_cache", "check_source"]
 
@@ -61,7 +61,7 @@ def check_source(layout: Source, *, games: list[int] | None = None) -> SourceRep
     if stubs:
         problems.append(
             f"{len(stubs)} tracking file(s) are LFS stubs {stubs} — "
-            f"run `python -m acbkit.fetch --force`"
+            f"run `python -m kairoskit.fetch --force`"
         )
 
     for name, get in (
@@ -122,14 +122,14 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
         return CacheReport(
             cache.root,
             [],
-            [f"no usable cache at {cache.root} — run `python -m acbkit.convert`"],
+            [f"no usable cache at {cache.root} — run `python -m kairoskit.convert`"],
         )
     if found != CACHE_VERSION:
         return CacheReport(
             cache.root,
             [],
             [
-                f"cache is version {found}, need {CACHE_VERSION} — run `python -m acbkit.convert --force`"
+                f"cache is version {found}, need {CACHE_VERSION} — run `python -m kairoskit.convert --force`"
             ],
         )
 
@@ -144,7 +144,7 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
         return CacheReport(
             cache.root,
             [],
-            [f"missing: {', '.join(absent)} — run `python -m acbkit.convert --force`"],
+            [f"missing: {', '.join(absent)} — run `python -m kairoskit.convert --force`"],
         )
 
     table = pl.read_parquet(cache.games())
@@ -221,7 +221,7 @@ def _schema_problems(
         if c in found and found[c] != t
     ]:
         problems.append(
-            f"{name}: {'; '.join(wrong)} — run `python -m acbkit.convert --force`"
+            f"{name}: {'; '.join(wrong)} — run `python -m kairoskit.convert --force`"
         )
     return problems
 

@@ -1,5 +1,5 @@
 [project]
-name = "acbkit"
+name = "kairoskit"
 version = "0.1.0"
 description = "Tidy, queryable tables and basketball models from SkillCorner's Liga ACB open tracking data"
 readme = "README.md"

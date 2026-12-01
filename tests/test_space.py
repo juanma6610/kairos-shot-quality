@@ -5,8 +5,8 @@ import math
 import polars as pl
 import pytest
 
-from acbkit.models.model import ModelError
-from acbkit.models.space import LANE_OPEN_DISTANCE, Space
+from kairoskit.models.model import ModelError
+from kairoskit.models.space import LANE_OPEN_DISTANCE, Space
 
 #: Four players on the corners of a 10 x 10 square and one in the middle.
 SQUARE = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 10.0), (5.0, 5.0)]
@@ -120,7 +120,7 @@ def test_each_team_gets_its_own_hull():
 
 # ------------------------------------------------------------------ voronoi
 
-from acbkit.court import FIBA
+from kairoskit.court import FIBA
 
 COURT = 4 * FIBA.x_limit * FIBA.y_limit
 HALF = COURT / 2
@@ -222,8 +222,8 @@ def test_nearest_never_reaches_into_another_frame():
 
 # -------------------------------------------------------------------- zones
 
-from acbkit.court import COURT_ZONES
-from acbkit.models.space import court_zone
+from kairoskit.court import COURT_ZONES
+from kairoskit.models.space import court_zone
 
 #: One spot inside each of the fourteen zones, hoop at (-40.75, 0), left = +y.
 SPOTS = {
@@ -272,7 +272,7 @@ def track_through(spots, *, start=0, stopped=()) -> pl.DataFrame:
     frames = pl.concat(
         [frame([p], team=10, frame_idx=start + i) for i, p in enumerate(spots)]
     )
-    from acbkit.convert import _with_in_play
+    from kairoskit.convert import _with_in_play
 
     return _with_in_play(
         frames.with_columns(gameClock=pl.Series(clock)).lazy()

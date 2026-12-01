@@ -4,9 +4,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.court import FIBA
-from acbkit.models.control import Control
-from acbkit.models.kinematics import oriented_velocity
+from kairoskit.court import FIBA
+from kairoskit.models.control import Control
+from kairoskit.models.kinematics import oriented_velocity
 from tests.test_space import COURT, HALF, MIRROR, SPREAD_OUT, frame, ten
 
 # ------------------------------------------------------------------ voronoi
@@ -183,7 +183,7 @@ def test_a_sharp_kappa_is_the_dominant_region():
 
 
 def test_clark_matches_the_first_of_normal_arrivals_by_simulation():
-    from acbkit.models.control import _clark_min
+    from kairoskit.models.control import _clark_min
 
     rng = np.random.default_rng(0)
     mu, sd = (
@@ -197,7 +197,7 @@ def test_clark_matches_the_first_of_normal_arrivals_by_simulation():
 
 
 def test_the_surface_is_a_probability_per_point_and_sums_to_court_control():
-    from acbkit.court import grid
+    from kairoskit.court import grid
 
     sp = Control(
         moving(
@@ -221,8 +221,8 @@ def test_the_surface_is_a_probability_per_point_and_sums_to_court_control():
 
 # ------------------------------------------------------------ lane interception
 
-from acbkit.models.control import PASS_SPEED
-from acbkit.models.kinematics import REACTION_TIME, time_to_reach
+from kairoskit.models.control import PASS_SPEED
+from kairoskit.models.kinematics import REACTION_TIME, time_to_reach
 from tests.test_space import FAR, PASSERS
 
 

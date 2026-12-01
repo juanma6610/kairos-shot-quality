@@ -1,4 +1,4 @@
-"""Build the Parquet cache from the downloaded dataset. `python -m acbkit.convert`."""
+"""Build the Parquet cache from the downloaded dataset. `python -m kairoskit.convert`."""
 
 import json
 from collections import defaultdict
@@ -6,11 +6,11 @@ from pathlib import Path
 
 import polars as pl
 
-from acbkit.orientation import build_orientation
-from acbkit.paths import AGGREGATES, CACHE_VERSION, Cache, CacheError, Source
-from acbkit.schema import BALL_STATES
-from acbkit.validate import check_cache
-from acbkit.window import stamp_spans
+from kairoskit.orientation import build_orientation
+from kairoskit.paths import AGGREGATES, CACHE_VERSION, Cache, CacheError, Source
+from kairoskit.schema import BALL_STATES
+from kairoskit.validate import check_cache
+from kairoskit.window import stamp_spans
 
 # Raw tracking JSON, one line per frame: x/y/z for every player and the ball.
 BALL = pl.Struct(
@@ -89,7 +89,7 @@ def convert(
     cache.version_file().write_text(str(CACHE_VERSION))
     if verify and not (report := check_cache(cache, games=games)).ok:
         cache.version_file().unlink()
-        raise CacheError(f"{report} — run `python -m acbkit.convert --force`")
+        raise CacheError(f"{report} — run `python -m kairoskit.convert --force`")
 
 
 def _convert_tracking(source: Source, cache: Cache, game_id: int) -> None:
@@ -191,7 +191,7 @@ def _with_attacking_team(
 
     Orientation is a property of a possession, not of a frame, so the sign can only
     be applied once a frame knows its possession. Stamping it here means
-    `acbkit.window.orient` works on raw tracking and every event table can be
+    `kairoskit.window.orient` works on raw tracking and every event table can be
     windowed.
 
     Possessions are contiguous within a period and `endFrame` is the next
@@ -504,10 +504,10 @@ def _frame_columns(game_id: int) -> dict[str, pl.Expr]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Thin CLI: parse, call the library, print. `python -m acbkit.convert`."""
+    """Thin CLI: parse, call the library, print. `python -m kairoskit.convert`."""
     import argparse
 
-    from acbkit.paths import DataNotFoundError, cache, source
+    from kairoskit.paths import DataNotFoundError, cache, source
 
     parser = argparse.ArgumentParser(
         description="Convert the ACB open dataset to Parquet."
@@ -516,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         "--source", help="opendata-basketball checkout; default: auto-locate"
     )
     parser.add_argument(
-        "--cache", help="cache directory; default: $ACBKIT_CACHE or ./cache"
+        "--cache", help="cache directory; default: $kairoskit_CACHE or ./cache"
     )
     parser.add_argument("--games", nargs="*", type=int)
     parser.add_argument(

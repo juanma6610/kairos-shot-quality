@@ -13,9 +13,9 @@ Two kinds of test, kept apart:
 import polars as pl
 import pytest
 
-from acbkit.convert import convert
-from acbkit.court import FT_PER_M, distance_to_hoop
-from acbkit.paths import Cache
+from kairoskit.convert import convert
+from kairoskit.court import FT_PER_M, distance_to_hoop
+from kairoskit.paths import Cache
 
 pytestmark = pytest.mark.integration
 
@@ -33,8 +33,8 @@ def real_cache(source, tmp_path_factory) -> Cache:
 @pytest.fixture(scope="module")
 def shot_features(real_cache):
     """One `ShotFeatures` for the module: its blocks are cached, so each is built once."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    from kairoskit.features import ShotFeatures
+    from kairoskit.load import Tracked
 
     return ShotFeatures(Tracked(cache=real_cache))
 
@@ -220,8 +220,8 @@ def test_computed_speed_reproduces_skillcorners(real_cache):
     """Our speed and SkillCorner's `speed` agree: RMSE 0.040 ft/s over the ten
     games, median ratio 1.000 (measured with K_VELOCITY = 3). Both come from the
     same smoothed positions, so this checks units and differencing, not physics."""
-    from acbkit.load import Season
-    from acbkit.models.kinematics import Kinematics
+    from kairoskit.load import Season
+    from kairoskit.models.kinematics import Kinematics
 
     v = (
         Kinematics(Season(real_cache).tracked.tracking)
@@ -243,9 +243,9 @@ def test_high_intensity_effort_counts(real_cache):
     """At 3 m/s^2 for >= 5 frames: 12,816 accelerations and 9,512 decelerations
     over the ten games. A change here means the masking, the ks or the effort
     constants changed — rerun `scripts/sweep_kinematics.py` and update the
-    comments in `acbkit.models.kinematics`."""
-    from acbkit.load import Season
-    from acbkit.models.kinematics import Kinematics
+    comments in `kairoskit.models.kinematics`."""
+    from kairoskit.load import Season
+    from kairoskit.models.kinematics import Kinematics
 
     k = Kinematics(Season(real_cache).tracked.tracking)
     assert k.accelerations().collect().height == 12_816
@@ -256,8 +256,8 @@ def test_high_intensity_effort_counts(real_cache):
 def test_change_of_direction_count_and_balance(real_cache):
     """3 m/s^2 sideways above 1 m/s for >= 5 frames: 15,104 over the ten games,
     50.9% of them turning left — a sign error would skew the split."""
-    from acbkit.load import Season
-    from acbkit.models.kinematics import Kinematics
+    from kairoskit.load import Season
+    from kairoskit.models.kinematics import Kinematics
 
     cod = (
         Kinematics(Season(real_cache).tracked.tracking).changes_of_direction().collect()
@@ -270,8 +270,8 @@ def test_change_of_direction_count_and_balance(real_cache):
 def test_speed_profile_and_zone_shares(real_cache):
     """Quarter maxima, 0.52 s peaks: 202 players, 24 without an SD; for the rest
     94.4% of time is standing-walking-jogging and 0.24% sprint."""
-    from acbkit.load import Season
-    from acbkit.models.kinematics import Kinematics
+    from kairoskit.load import Season
+    from kairoskit.models.kinematics import Kinematics
 
     k = Kinematics(Season(real_cache).tracked.tracking)
     prof = k.speed_profile()
@@ -289,8 +289,8 @@ def test_summary_minutes_and_load(real_cache):
     players, plus one overtime) and 3,320 observed playing player-minutes.
     Player-games with >= 10 playing minutes: median 113 m and 0.307 PlayerLoad2D
     per playing minute, and 8.39 W/kg metabolic power in play (p10 7.6, p90 9.4)."""
-    from acbkit.load import Season
-    from acbkit.models.kinematics import Kinematics
+    from kairoskit.load import Season
+    from kairoskit.models.kinematics import Kinematics
 
     s = Kinematics(Season(real_cache).tracked.tracking).workload_summary().collect()
     assert s["courtMinutes"].sum() == pytest.approx(5531.4, abs=0.5)
@@ -308,8 +308,8 @@ def test_summary_minutes_and_load(real_cache):
 def test_zone_reproduces_skillcorners_shot_regions(real_cache):
     """Labelled from position alone, 98.6% of the 1,433 located shots get the
     `region` SkillCorner gave them; the rest sit within inches of a line."""
-    from acbkit.load import Season
-    from acbkit.models.space import court_zone
+    from kairoskit.load import Season
+    from kairoskit.models.space import court_zone
 
     shots = (
         Season(real_cache)
@@ -342,7 +342,7 @@ def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache)
     """`ballHandlerId`, stamped from `touches`, names a holder on 80.1% of in-play
     frames — the rest is the ball in the air — and that holder is the player
     nearest the (extrapolated) ball on 92.3% of them."""
-    from acbkit.load import Season
+    from kairoskit.load import Season
 
     tr = Season(real_cache).tracked
     held = (
@@ -373,7 +373,7 @@ def test_ball_handler_covers_80_percent_of_play_and_matches_the_ball(real_cache)
 def test_guarding_covers_two_thirds_of_defence_and_never_an_attacker(real_cache):
     """`guardingId`, stamped from `matchups`, names an attacker on 66.6% of in-play
     defender-frames; no attacker carries one, and no defender guards a teammate."""
-    from acbkit.load import Season
+    from kairoskit.load import Season
 
     t = (
         Season(real_cache)
@@ -402,9 +402,9 @@ def test_matchup_assignments_agree_with_skillcorner_on_93_percent(real_cache):
     the shipped `guardingId` on 93.4% of half-court defender-frames over the ten
     games, off its primary matchup on 3.0%. Pins the constants chosen by
     `scripts/sweep_matchups.py`."""
-    from acbkit.load import Season
-    from acbkit.models.matchups import Matchups
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.matchups import Matchups
+    from kairoskit.window import orient
 
     t = Season(real_cache).tracked
     frames = orient(t.tracking.filter("inPlay"), t.signs)
@@ -426,9 +426,9 @@ def test_switches_and_double_teams_from_guarding(real_cache):
     """From `guardingId` over in-play frames of the ten games, given every frame: 4,167 switches
     (3.2 per guarded defender-minute; 3 more across back-to-back possessions by one team) and 2,334 double teams, 172 of them
     triples; a double lasts a median 0.84 s and 38% are under 0.5 s."""
-    from acbkit.load import Season
-    from acbkit.models.matchups import Matchups
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.matchups import Matchups
+    from kairoskit.window import orient
 
     t = Season(real_cache).tracked
     m = Matchups(orient(t.tracking, t.signs))  # both keep in-play frames themselves
@@ -441,8 +441,8 @@ def test_switches_and_double_teams_from_guarding(real_cache):
 def test_team_points_equal_the_final_score(real_cache):
     """Points from `shots` + `free_throws` reproduce `games` for all 20 team-games;
     possessions stay close to the box-score estimate (median 1.2 per team-game)."""
-    from acbkit.load import Season
-    from acbkit.teamstats import box_score
+    from kairoskit.load import Season
+    from kairoskit.teamstats import box_score
 
     s = Season(real_cache)
     box = box_score(s.tracked).join(s.games, on="gameId")
@@ -458,7 +458,7 @@ def test_team_points_equal_the_final_score(real_cache):
 
 
 def test_the_built_cache_passes_its_checks(source, real_cache):
-    from acbkit.validate import check_cache
+    from kairoskit.validate import check_cache
 
     report = check_cache(real_cache)
     assert report.ok, str(report)
@@ -470,9 +470,9 @@ def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
     """Over all ten games, gravity averages zero in every cell the CSV holds, and
     the CSV covers every attacker-frame but 257. Fails when the pressure constants,
     the zones or `drawn` change: rerun `scripts/sweep_gravity.py`."""
-    from acbkit.load import Season
-    from acbkit.models.matchups import Matchups
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.matchups import Matchups
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     g = pl.concat(
@@ -495,9 +495,9 @@ def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
 def test_phases_against_the_shipped_transition(real_cache):
     """A chance with any `transition` frame agrees with SkillCorner's flag on
     85.6% of 2,016 chances; 8.1% of frames are transition."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     p = pl.concat(
@@ -525,9 +525,9 @@ def test_transitions_over_the_ten_games(real_cache):
     over half court in a median 3.4 s; 78 of those are odd-man rushes. `raceWon` is the possession's
     first phase being `transition`, except where it opens on the last chance's
     rebound (`finish` wins)."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     plays = [Playbook(orient(s.game(g).tracking, s.game(g).signs)) for g in s.game_ids]
@@ -551,9 +551,9 @@ def test_transitions_over_the_ten_games(real_cache):
 @pytest.mark.dataset
 def test_sets_over_the_ten_games(real_cache):
     """1,851 half-court sets, a median 6.7 s; 19 chances hold two."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import FPS, orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import FPS, orient
 
     s = Season(real_cache)
     sets = pl.concat(
@@ -572,9 +572,9 @@ def test_sets_over_the_ten_games(real_cache):
 def test_alignments_say_where_the_pick_happens(real_cache):
     """At the chosen constants: 35% of set time unstructured, and a pick inside
     a horns segment is in the middle 88% of the time."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     a = pl.concat(
@@ -612,9 +612,9 @@ def test_alignments_say_where_the_pick_happens(real_cache):
 def test_screeners_hold_interior_spots_and_handlers_the_perimeter(real_cache):
     """Over 873 picks inside a named segment, the screener's role is an elbow or
     block 44% of the time, the ball handler's 9%, against 31% for all attackers."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     games = [orient(s.game(g).tracking, s.game(g).signs) for g in s.game_ids]
@@ -660,9 +660,9 @@ def test_screeners_hold_interior_spots_and_handlers_the_perimeter(real_cache):
 def test_signatures_cover_every_set_with_a_labelled_frame(real_cache):
     """1,475 of 1,851 sets — a labelled frame and at least a second long — six
     paths each, a median 40 samples (8 s at 5 Hz)."""
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     sig = pl.concat(
@@ -688,9 +688,9 @@ def test_a_sets_nearest_play_from_another_game_is_its_own_team_three_times_chanc
     matching scored exactly chance here."""
     import numpy as np
 
-    from acbkit.load import Season
-    from acbkit.models.playbook import Playbook, set_distances
-    from acbkit.window import orient
+    from kairoskit.load import Season
+    from kairoskit.models.playbook import Playbook, set_distances
+    from kairoskit.window import orient
 
     s = Season(real_cache)
     sig = pl.concat(
@@ -724,8 +724,8 @@ def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
     """Tracking's closest defender at release is SkillCorner's `closestDefDist`
     on every shot whose location was not snapped to the three-point line, bar
     7 long heaves; the score is null only off-play releases."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    from kairoskit.features import ShotFeatures
+    from kairoskit.load import Tracked
 
     f = ShotFeatures(Tracked(cache=real_cache))
     p = f.pressure.join(
@@ -742,8 +742,8 @@ def test_shot_pressure_matches_the_shipped_closest_defender(real_cache):
 def test_rim_help_is_decoded_wherever_matchups_are(real_cache):
     """Help at release is null only where `assignments` decodes nothing: someone
     outside the attacking half (mostly transition) or the release not in play."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    from kairoskit.features import ShotFeatures
+    from kairoskit.load import Tracked
 
     r = ShotFeatures(Tracked(cache=real_cache)).rim
     assert r.height == 1322
@@ -773,8 +773,8 @@ def test_shot_space_covers_every_shot(shot_features):
 def test_shot_gravity_is_decoded_wherever_matchups_are(real_cache):
     """Gravity at release exists wherever `assignments` decodes the frame: the
     same 102 shots as `rim`'s help are null, the rest have every column."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    from kairoskit.features import ShotFeatures
+    from kairoskit.load import Tracked
 
     g = ShotFeatures(Tracked(cache=real_cache)).gravity
     assert g.height == 1322
@@ -794,8 +794,8 @@ def test_shot_context_reads_only_actions_before_the_release(shot_features):
 def test_shot_structure_reads_the_frame_before_the_release(real_cache):
     """Phase and alignment for every shot, read the frame before the release, where
     the phase is not yet `finish` except after an earlier shot in the chance."""
-    from acbkit.features import ShotFeatures
-    from acbkit.load import Tracked
+    from kairoskit.features import ShotFeatures
+    from kairoskit.load import Tracked
 
     st = ShotFeatures(Tracked(cache=real_cache)).structure
     assert st.height == st["shotId"].n_unique() == 1322
@@ -813,7 +813,7 @@ def test_the_timeline_fixes_the_markings_that_point_minutes_away(real_cache):
     """12,785 events from 14 tables. 32 markings start minutes from their shipped
     possession and take both ids from their frame; every event's chance then lies
     in its possession."""
-    from acbkit.load import Tracked
+    from kairoskit.load import Tracked
 
     t = Tracked(cache=real_cache)
     tl = t.timeline
@@ -854,7 +854,7 @@ def test_shot_sequences_agree_with_the_shot_features_at_the_release(shot_feature
     `ShotFeatures` computes: the same backward-looking difference, built two ways."""
     import numpy as np
 
-    from acbkit.sequences import to_sequences
+    from kairoskit.sequences import to_sequences
 
     seq = to_sequences(
         shot_features.handle, shot_features.shots, actor="shooterId", before=2.0

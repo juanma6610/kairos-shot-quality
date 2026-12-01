@@ -12,7 +12,7 @@ resolution-markers = [
 overrides = [{ name = "numpy", specifier = ">=1.26.4" }]
 
 [[package]]
-name = "acbkit"
+name = "kairoskit"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

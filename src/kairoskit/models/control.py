@@ -33,16 +33,16 @@ import polars as pl
 from scipy.spatial import QhullError, Voronoi
 from scipy.special import ndtr
 
-from acbkit.court import FIBA, distance, grid
-from acbkit.models.kinematics import (
+from kairoskit.court import FIBA, distance, grid
+from kairoskit.models.kinematics import (
     REACTION_TIME,
     TOP_SPEED,
     arrival_time,
     oriented_velocity,
     time_to_reach,
 )
-from acbkit.models.model import Model, ModelError
-from acbkit.models.space import lane_pairs
+from kairoskit.models.model import Model, ModelError
+from kairoskit.models.space import lane_pairs
 
 __all__ = ["CONTROL_KAPPA", "GRID_STEP", "PASS_SPEED", "Control", "p_attack"]
 

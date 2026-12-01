@@ -3,8 +3,8 @@
 import polars as pl
 import pytest
 
-from acbkit.load import Game
-from acbkit.window import (
+from kairoskit.load import Game
+from kairoskit.window import (
     FPS,
     OVERTIME_SECONDS,
     PERIOD_SECONDS,

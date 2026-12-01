@@ -3,8 +3,8 @@
 import polars as pl
 import pytest
 
-from acbkit.load import Season
-from acbkit.models.model import Model, ModelError, ball, ball_handler
+from kairoskit.load import Season
+from kairoskit.models.model import Model, ModelError, ball, ball_handler
 
 
 class Spread(Model):
@@ -86,7 +86,7 @@ def test_best_pairing_finds_the_cheapest_of_the_120():
     import numpy as np
     from scipy.optimize import linear_sum_assignment
 
-    from acbkit.models.model import best_pairing
+    from kairoskit.models.model import best_pairing
 
     cost = np.random.default_rng(0).random((50, 3, 5, 5))  # any leading shape
     total, pairing = best_pairing(cost)
@@ -101,7 +101,7 @@ def test_best_pairing_finds_the_cheapest_of_the_120():
 def test_window_sum_never_crosses_a_group():
     import numpy as np
 
-    from acbkit.models.model import window_sum
+    from kairoskit.models.model import window_sum
 
     values = np.arange(1, 7)  # 1..6
     group = np.array([0, 0, 0, 1, 1, 1])
@@ -112,7 +112,7 @@ def test_window_sum_never_crosses_a_group():
 def test_viterbi_holds_through_a_blip_and_takes_a_lasting_change():
     import numpy as np
 
-    from acbkit.models.model import viterbi
+    from kairoskit.models.model import viterbi
 
     best = np.array(
         [0] * 20 + [1] * 2 + [0] * 20 + [2] * 20

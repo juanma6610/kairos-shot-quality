@@ -1,5 +1,5 @@
-from acbkit.court import FIBA, Court, distance_to_hoop, is_inside
-from acbkit.paths import CacheError, DataNotFoundError, cache, source
+from kairoskit.court import FIBA, Court, distance_to_hoop, is_inside
+from kairoskit.paths import CacheError, DataNotFoundError, cache, source
 
 __version__ = "0.1.0"
 __all__ = [

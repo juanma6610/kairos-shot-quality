@@ -7,9 +7,9 @@ import shutil
 import polars as pl
 import pytest
 
-from acbkit.fetch import _pointer
-from acbkit.paths import CACHE_VERSION, Cache, Source
-from acbkit.validate import check_cache, check_source
+from kairoskit.fetch import _pointer
+from kairoskit.paths import CACHE_VERSION, Cache, Source
+from kairoskit.validate import check_cache, check_source
 from tests.conftest import GAME_IDS
 
 #: An LFS pointer, as a clone without `git lfs pull` leaves in place of a file.
@@ -37,7 +37,7 @@ def test_an_lfs_stub_is_named_with_the_fix(src):
     src.tracking(GAME_IDS[0]).write_text(STUB)
     report = check_source(src)
     assert not report.ok
-    assert str(GAME_IDS[0]) in str(report) and "acbkit.fetch --force" in str(report)
+    assert str(GAME_IDS[0]) in str(report) and "kairoskit.fetch --force" in str(report)
     assert _pointer(src.tracking(GAME_IDS[0])) == ("ab" * 32, 1234)
     assert _pointer(src.tracking(GAME_IDS[1])) is None  # the real file is no stub
 
@@ -66,7 +66,7 @@ def cache(mini_cache, tmp_path) -> Cache:
 def test_no_cache_names_the_command(tmp_path):
     report = check_cache(Cache(tmp_path))
     assert not report.ok
-    assert "python -m acbkit.convert" in str(report)
+    assert "python -m kairoskit.convert" in str(report)
 
 
 def test_an_old_version_asks_for_a_forced_rebuild(cache):
@@ -99,8 +99,8 @@ def test_points_that_miss_the_final_score_are_reported(cache):
 
 def test_convert_raises_and_unstamps_a_cache_that_fails(mini, tmp_path):
     """A source whose final score disagrees with its events."""
-    from acbkit.convert import convert
-    from acbkit.paths import CacheError, Source
+    from kairoskit.convert import convert
+    from kairoskit.paths import CacheError, Source
 
     shutil.copytree(mini.root, tmp_path / "src")
     index = tmp_path / "src" / "data" / "matches.json"

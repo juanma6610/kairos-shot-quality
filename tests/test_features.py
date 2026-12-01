@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.features import ShotFeatures, xy
-from acbkit.load import Game, Tracked
+from kairoskit.features import ShotFeatures, xy
+from kairoskit.load import Game, Tracked
 from tests.conftest import GAME_IDS
 
 
@@ -90,7 +90,7 @@ def test_a_game_gives_only_its_own_shots(mini_cache):
 def _hand_built(rows) -> pl.DataFrame:
     """A release for one shot `s`: (playerId, teamId, x, y, vx, vy, ax, ay); team 10
     attacks, player 1 shoots."""
-    from acbkit.features import _defence_table
+    from kairoskit.features import _defence_table
 
     release = pl.DataFrame(
         [
@@ -117,8 +117,8 @@ def _hand_built(rows) -> pl.DataFrame:
 def test_defence_measures_each_defender_from_the_shooter_and_the_hoop():
     """Shooter 10 ft straight out; defender 2 stands 3 ft in front, on the line;
     3 is 5 ft behind; 4 is in the key, 2 ft off the line; 5 is far away."""
-    from acbkit.court import FIBA
-    from acbkit.models.kinematics import time_to_reach
+    from kairoskit.court import FIBA
+    from kairoskit.models.kinematics import time_to_reach
 
     hx = FIBA.hoop_x
     d = _hand_built(
@@ -141,7 +141,7 @@ def test_defence_measures_each_defender_from_the_shooter_and_the_hoop():
 def test_defence_carries_the_shooters_motion_and_the_closing_speed():
     """Shooter drifting to the hoop at 3 ft/s and sideways at 4; the defender 3 ft
     in front steps toward the shooter at 2 ft/s."""
-    from acbkit.court import FIBA
+    from kairoskit.court import FIBA
 
     hx = FIBA.hoop_x
     d = _hand_built(
@@ -155,8 +155,8 @@ def test_defence_carries_the_shooters_motion_and_the_closing_speed():
 def test_drift_is_signed_toward_the_shooters_own_left():
     """Facing the hoop along -x, the shooter's left is +y (SkillCorner: attacking, a
     team's left is +y): moving +y drifts left, moving -y right, by the same amount."""
-    from acbkit.court import FIBA
-    from acbkit.features import _motion
+    from kairoskit.court import FIBA
+    from kairoskit.features import _motion
 
     hx = FIBA.hoop_x
     defender = (2, 20, hx + 7, 0, 0, 0, 0, 0)
@@ -175,8 +175,8 @@ def test_drift_is_signed_toward_the_shooters_own_left():
 def test_control_around_the_shooter_falls_when_a_defender_stands_on_them():
     """Two shots from the same spot 10 ft out, standing still: in one the only
     defender is far away, in the other he stands a foot from the shooter."""
-    from acbkit.court import FIBA
-    from acbkit.features import _control_around
+    from kairoskit.court import FIBA
+    from kairoskit.features import _control_around
 
     hx = FIBA.hoop_x
     rows = [
@@ -216,7 +216,7 @@ def test_space_has_one_row_per_shot_on_the_fixture(features):
 
 
 def test_xy_pools_text_values_under_the_floor_and_keeps_the_rest():
-    from acbkit.features import xy
+    from kairoskit.features import xy
 
     table = pl.DataFrame(
         {
@@ -239,7 +239,7 @@ def test_xy_pools_text_values_under_the_floor_and_keeps_the_rest():
 
 
 def test_seconds_of_play_leave_stoppages_out():
-    from acbkit.window import FPS
+    from kairoskit.window import FPS
 
     # Frames 0-99 of one period; the clock stops on frames 40-59. Frames 100-109 are
     # missing (between court frames), and 110-119 are in play again.

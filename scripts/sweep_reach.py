@@ -1,4 +1,4 @@
-"""Choose REACTION_TIME and TOP_SPEED for `acbkit.models.kinematics.time_to_reach`.
+"""Choose REACTION_TIME and TOP_SPEED for `kairoskit.models.kinematics.time_to_reach`.
 
     uv run python scripts/sweep_reach.py
 
@@ -16,9 +16,9 @@ real moves. A good model needs the same top speed at every horizon, so:
 import numpy as np
 import polars as pl
 
-from acbkit.court import FT_PER_M
-from acbkit.load import season
-from acbkit.models.kinematics import Kinematics
+from kairoskit.court import FT_PER_M
+from kairoskit.load import season
+from kairoskit.models.kinematics import Kinematics
 
 HORIZONS = (0.4, 0.6, 1.0, 1.5, 2.0)
 REACTIONS = (0.0, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.15, 0.2, 0.25, 0.3)

@@ -18,10 +18,10 @@ import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from acbkit.court import FIBA
-from acbkit.models.control import PASS_SPEED
-from acbkit.models.kinematics import COD_MIN_SPEED, time_to_reach
-from acbkit.models.space import LANE_OPEN_DISTANCE, court_zone
+from kairoskit.court import FIBA
+from kairoskit.models.control import PASS_SPEED
+from kairoskit.models.kinematics import COD_MIN_SPEED, time_to_reach
+from kairoskit.models.space import LANE_OPEN_DISTANCE, court_zone
 from app import court, data, nav, palette
 from app.palette import clock, pct
 from app.views.game import logo_uri

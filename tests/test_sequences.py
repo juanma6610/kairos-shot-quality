@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.load import Game
-from acbkit.sequences import (
+from kairoskit.load import Game
+from kairoskit.sequences import (
     _SPAN,
     BALL_SLOT,
     ENTITIES,
@@ -13,7 +13,7 @@ from acbkit.sequences import (
     _sequences,
     to_sequences,
 )
-from acbkit.window import FPS
+from kairoskit.window import FPS
 from tests.conftest import GAME_IDS
 
 F = {name: i for i, name in enumerate(FEATURES)}

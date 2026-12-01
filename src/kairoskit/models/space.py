@@ -25,7 +25,7 @@ import numpy as np
 import polars as pl
 from scipy.spatial import ConvexHull, QhullError
 
-from acbkit.court import (
+from kairoskit.court import (
     COURT_ZONES,
     FAR_DISTANCE,
     FIBA,
@@ -39,8 +39,8 @@ from acbkit.court import (
     is_middle,
     is_three,
 )
-from acbkit.models.model import IS_ATTACK, Model, ball_handler
-from acbkit.window import FPS
+from kairoskit.models.model import IS_ATTACK, Model, ball_handler
+from kairoskit.window import FPS
 
 __all__ = ["LANE_OPEN_DISTANCE", "Space", "court_zone", "lane_pairs", "to_segment"]
 

@@ -7,20 +7,20 @@ velocity and constant acceleration have answers to the last float.
 import polars as pl
 import pytest
 
-from acbkit.court import FT_PER_M
-from acbkit.models.kinematics import (
+from kairoskit.court import FT_PER_M
+from kairoskit.models.kinematics import (
     K_ACCELERATION,
     K_VELOCITY,
     MAX_PRED_ERROR,
     Kinematics,
 )
-from acbkit.window import FPS
+from kairoskit.window import FPS
 
 
 def in_play(frames: pl.DataFrame) -> pl.DataFrame:
     """Stamp `inPlay` from `gameClock` exactly as the cache does. One player's
     frames, so one row per frame, as the converter sees them."""
-    from acbkit.convert import _with_in_play
+    from kairoskit.convert import _with_in_play
 
     return _with_in_play(frames.drop("inPlay", strict=False).lazy()).collect()
 
@@ -166,7 +166,7 @@ def test_team_distance_adds_its_players():
 
 def runs_of(dspeed, segment=None):
     """`_runs` over a hand-made `dSpeed` column; speed integrates it at 25 fps."""
-    from acbkit.models.kinematics import _runs, _speed_summary
+    from kairoskit.models.kinematics import _runs, _speed_summary
 
     n = len(dspeed)
     speed, s = [], 5.0
@@ -473,7 +473,7 @@ def _minetti(es: float) -> float:
 
 def test_speeding_up_costs_the_equivalent_uphill_slope():
     """Constant 10 ft/s^2: equivalent slope 10 / g at every frame, speed a * t."""
-    from acbkit.models.kinematics import G
+    from kairoskit.models.kinematics import G
 
     out = (
         Kinematics(track(parabola(a=10.0)).lazy())
@@ -486,7 +486,7 @@ def test_speeding_up_costs_the_equivalent_uphill_slope():
 
 
 def test_the_equivalent_slope_is_clipped_to_minettis_range():
-    from acbkit.models.kinematics import MAX_EQUIVALENT_SLOPE
+    from kairoskit.models.kinematics import MAX_EQUIVALENT_SLOPE
 
     out = (
         Kinematics(track(parabola(a=40.0)).lazy())
@@ -502,7 +502,7 @@ def test_the_equivalent_slope_is_clipped_to_minettis_range():
 
 
 def test_summary_needs_in_play():
-    from acbkit.models.model import ModelError
+    from kairoskit.models.model import ModelError
 
     with pytest.raises(ModelError, match="inPlay"):
         Kinematics(track(line(40)).drop("inPlay").lazy()).workload_summary()
@@ -512,14 +512,14 @@ def test_summary_needs_in_play():
 
 
 def test_a_standing_player_reacts_then_runs_straight():
-    from acbkit.models.kinematics import REACTION_TIME, TOP_SPEED, time_to_reach
+    from kairoskit.models.kinematics import REACTION_TIME, TOP_SPEED, time_to_reach
 
     t = time_to_reach(0.0, 0.0, 0.0, 0.0, 30.0, 40.0)  # 50 ft away
     assert t == pytest.approx(REACTION_TIME + 50.0 / TOP_SPEED)
 
 
 def test_momentum_toward_the_target_saves_time_and_away_costs_it():
-    from acbkit.models.kinematics import REACTION_TIME, time_to_reach
+    from kairoskit.models.kinematics import REACTION_TIME, time_to_reach
 
     toward = time_to_reach(0.0, 0.0, 15.0, 0.0, 20.0, 0.0)
     away = time_to_reach(0.0, 0.0, -15.0, 0.0, 20.0, 0.0)
@@ -533,7 +533,7 @@ def test_momentum_toward_the_target_saves_time_and_away_costs_it():
 def test_time_to_reach_works_on_every_input_type():
     import numpy as np
 
-    from acbkit.models.kinematics import time_to_reach
+    from kairoskit.models.kinematics import time_to_reach
 
     one = time_to_reach(0.0, 0.0, 0.0, 0.0, 10.0, 0.0)
     arr = time_to_reach(
@@ -557,8 +557,8 @@ def test_time_to_reach_works_on_every_input_type():
 def test_arrival_from_rest_solves_the_fujimura_equation():
     import math
 
-    from acbkit.models.kinematics import ACCELERATION_TIME as tau
-    from acbkit.models.kinematics import ARRIVAL_STEPS, TOP_SPEED, arrival_time
+    from kairoskit.models.kinematics import ACCELERATION_TIME as tau
+    from kairoskit.models.kinematics import ARRIVAL_STEPS, TOP_SPEED, arrival_time
 
     t = float(arrival_time(0.0, 0.0, 0.0, 0.0, 30.0, 40.0))  # 50 ft away
     precision = TOP_SPEED * 10.0 / 2**ARRIVAL_STEPS  # bisection: 0.04 ft at 12 steps
@@ -569,7 +569,7 @@ def test_arrival_from_rest_solves_the_fujimura_equation():
 
 
 def test_momentum_carries_a_player_past_the_point_behind_them():
-    from acbkit.models.kinematics import arrival_time
+    from kairoskit.models.kinematics import arrival_time
 
     toward = arrival_time(0.0, 0.0, 15.0, 0.0, 20.0, 0.0)
     away = arrival_time(0.0, 0.0, -15.0, 0.0, 20.0, 0.0)
@@ -580,7 +580,7 @@ def test_momentum_carries_a_player_past_the_point_behind_them():
 def test_arrival_time_broadcasts_players_against_points():
     import numpy as np
 
-    from acbkit.models.kinematics import arrival_time
+    from kairoskit.models.kinematics import arrival_time
 
     t = arrival_time(
         np.zeros(3),

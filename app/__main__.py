@@ -1,4 +1,4 @@
-"""One command from a clean clone with the acbkit cache built:
+"""One command from a clean clone with the kairoskit cache built:
 
     uv run --group app python -m app
 
@@ -11,8 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from acbkit.load import season
-from acbkit.paths import cache as locate_cache
+from kairoskit.load import season
+from kairoskit.paths import cache as locate_cache
 from app.build import Build, build
 from app.data import app_dir, missing
 

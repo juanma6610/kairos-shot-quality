@@ -4,8 +4,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.models.model import ModelError
-from acbkit.models.playbook import ALIGNMENTS, PHASES, Playbook
+from kairoskit.models.model import ModelError
+from kairoskit.models.playbook import ALIGNMENTS, PHASES, Playbook
 
 #: Attackers 100-104 (team 10, attacking negative x), defenders 200-204 (team 20).
 SET_X = [-30.0, -25.0, -20.0, -35.0, -38.0]
@@ -258,8 +258,8 @@ def on_template(
 ) -> pl.LazyFrame:
     """`n` set frames with the five attackers on `name`'s spots, in shuffled order,
     and all five defenders back."""
-    from acbkit.court import spots
-    from acbkit.models.playbook import TEMPLATES
+    from kairoskit.court import spots
+    from kairoskit.models.playbook import TEMPLATES
 
     pts = np.array([spots()[spot] for spot in TEMPLATES[name]]) * (
         1,
@@ -289,8 +289,8 @@ def on_template(
 
 def placed(name: str, *, mirror: bool = False) -> np.ndarray:
     """Three frames of five attackers on `name`'s spots, in shuffled order."""
-    from acbkit.court import spots
-    from acbkit.models.playbook import TEMPLATES
+    from kairoskit.court import spots
+    from kairoskit.models.playbook import TEMPLATES
 
     pts = np.array([spots()[spot] for spot in TEMPLATES[name]]) * (
         1,
@@ -301,7 +301,7 @@ def placed(name: str, *, mirror: bool = False) -> np.ndarray:
 
 @pytest.mark.parametrize("name", ["5-out", "horns", "1-4 low", "stack"])
 def test_attackers_on_a_template_cost_nothing_for_it_and_more_for_the_rest(name):
-    from acbkit.models.playbook import _fit
+    from kairoskit.models.playbook import _fit
 
     cost, _ = _fit(placed(name))
     i = ALIGNMENTS.index(name)
@@ -311,7 +311,7 @@ def test_attackers_on_a_template_cost_nothing_for_it_and_more_for_the_rest(name)
 
 
 def test_a_mirrored_alignment_is_found_and_flagged():
-    from acbkit.models.playbook import _fit
+    from kairoskit.models.playbook import _fit
 
     cost, mirrored = _fit(placed("4-out 1-in", mirror=True))
     i = ALIGNMENTS.index("4-out 1-in")
@@ -410,7 +410,7 @@ ORDER = [3, 0, 4, 1, 2]  # on_template puts player 100 + k on spot ORDER[k]
 
 
 def test_each_attacker_takes_the_spot_they_stand_on():
-    from acbkit.models.playbook import TEMPLATES
+    from kairoskit.models.playbook import TEMPLATES
 
     r = Playbook(on_template("horns", n=30)).roles().collect().sort("playerId")
     assert r["alignment"].unique().to_list() == ["horns"]
@@ -419,7 +419,7 @@ def test_each_attacker_takes_the_spot_they_stand_on():
 
 
 def test_a_mirrored_alignment_keeps_its_slots_and_names_the_side_stood_on():
-    from acbkit.models.playbook import TEMPLATES
+    from kairoskit.models.playbook import TEMPLATES
 
     r = (
         Playbook(on_template("4-out 1-in", mirror=True, n=30))
@@ -490,7 +490,7 @@ def test_alignments_and_roles_share_one_decode():
 def test_a_signature_is_the_set_in_role_order_with_the_ball():
     """30 frames (1.2 s) of horns: 6 samples at 5 Hz, slot k on the template's
     spot k, and the ball (slot 5) with its handler, player 100."""
-    from acbkit.models.playbook import _TEMPLATE_POINTS
+    from kairoskit.models.playbook import _TEMPLATE_POINTS
 
     sig = Playbook(on_template("horns", n=30)).signatures().collect()
     assert sig["sample"].unique().sort().to_list() == list(range(6))
@@ -505,7 +505,7 @@ def test_a_signature_is_the_set_in_role_order_with_the_ball():
 
 
 def test_a_mirrored_set_is_flipped_to_the_templates_side():
-    from acbkit.models.playbook import _TEMPLATE_POINTS
+    from kairoskit.models.playbook import _TEMPLATE_POINTS
 
     sig = Playbook(on_template("4-out 1-in", mirror=True, n=30)).signatures().collect()
     at = sig.filter(pl.col("sample") == 0, pl.col("slot") < 5).sort("slot")
@@ -561,7 +561,7 @@ def a_play(t: int = 12, seed: int = 0) -> np.ndarray:
 def test_dtw_matches_a_plain_reference():
     """With no band and paths in order, `_dtw` is textbook DTW; a band can only
     cost more, never less."""
-    from acbkit.models.playbook import _dtw
+    from kairoskit.models.playbook import _dtw
 
     def reference(a, b):
         n, m = len(a), len(b)
@@ -581,7 +581,7 @@ def test_dtw_matches_a_plain_reference():
 def test_the_same_play_slower_shuffled_or_to_the_other_side_is_no_distance():
     """Paths are paired per comparison, so neither the slot order nor the side
     the play is run to matters; the ball stays the ball."""
-    from acbkit.models.playbook import set_distances
+    from kairoskit.models.playbook import set_distances
 
     play = a_play()
     slower = np.repeat(play, 2, 0)  # every step held twice
@@ -607,7 +607,7 @@ def test_the_same_play_slower_shuffled_or_to_the_other_side_is_no_distance():
 
 
 def test_the_ball_is_never_paired_with_an_attacker():
-    from acbkit.models.playbook import _pairing
+    from kairoskit.models.playbook import _pairing
 
     play = a_play()
     swapped = play[:, [5, 1, 2, 3, 4, 0]]  # ball and slot 0 traded
@@ -615,7 +615,7 @@ def test_the_ball_is_never_paired_with_an_attacker():
 
 
 def test_nearest_ranks_the_others_closest_first():
-    from acbkit.models.playbook import nearest
+    from kairoskit.models.playbook import nearest
 
     play = a_play()
     sig = pl.concat(
@@ -638,14 +638,14 @@ def test_nearest_ranks_the_others_closest_first():
 
 
 def test_nearest_to_a_set_without_a_signature_says_so():
-    from acbkit.models.playbook import nearest
+    from kairoskit.models.playbook import nearest
 
     with pytest.raises(KeyError, match="no signature"):
         nearest(signature("a", a_play()), "missing")
 
 
 def test_clusters_recover_three_plays_and_their_copies():
-    from acbkit.models.playbook import clusters
+    from kairoskit.models.playbook import clusters
 
     sig = pl.concat(
         [
@@ -676,7 +676,7 @@ def test_clusters_recover_three_plays_and_their_copies():
 
 
 def test_action_sequences_name_order_and_keep_only_actions_inside_a_set():
-    from acbkit.models.playbook import action_sequences
+    from kairoskit.models.playbook import action_sequences
 
     sets = pl.DataFrame(
         {
@@ -720,7 +720,7 @@ def test_action_sequences_name_order_and_keep_only_actions_inside_a_set():
 
 
 def test_action_sequences_refuse_other_tables():
-    from acbkit.models.playbook import action_sequences
+    from kairoskit.models.playbook import action_sequences
 
     with pytest.raises(ValueError, match="not action tables"):
         action_sequences(pl.DataFrame(), {"passes": pl.DataFrame()})

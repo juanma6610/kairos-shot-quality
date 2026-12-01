@@ -3,9 +3,9 @@
 import polars as pl
 import pytest
 
-from acbkit.convert import convert
-from acbkit.orientation import OrientationError, build_orientation
-from acbkit.paths import Cache
+from kairoskit.convert import convert
+from kairoskit.orientation import OrientationError, build_orientation
+from kairoskit.paths import Cache
 from tests.conftest import GAME_IDS, PERIODS, SIGNS
 
 

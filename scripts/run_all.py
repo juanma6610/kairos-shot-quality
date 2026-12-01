@@ -7,9 +7,9 @@ import logging
 import runpy
 from pathlib import Path
 
-from acbkit.convert import convert
-from acbkit.fetch import fetch
-from acbkit.paths import DataNotFoundError, cache, source
+from kairoskit.convert import convert
+from kairoskit.fetch import fetch
+from kairoskit.paths import DataNotFoundError, cache, source
 
 
 def main() -> None:

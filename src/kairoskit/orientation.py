@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from acbkit.paths import Cache
+from kairoskit.paths import Cache
 
 __all__ = ["OrientationError", "build_orientation"]
 

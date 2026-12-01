@@ -15,8 +15,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from acbkit.paths import Source, source_candidates
-from acbkit.validate import check_source, is_pointer
+from kairoskit.paths import Source, source_candidates
+from kairoskit.validate import check_source, is_pointer
 
 __all__ = ["FetchError", "fetch"]
 
@@ -82,7 +82,7 @@ def _download(url: str, dest: Path, size: int, oid: str, retries: int = 3) -> No
     for attempt in range(1, retries + 1):
         part = dest.with_suffix(dest.suffix + ".part")
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "acbkit"})
+            request = urllib.request.Request(url, headers={"User-Agent": "kairoskit"})
             with (
                 urllib.request.urlopen(request, timeout=60) as response,
                 open(part, "wb") as fh,
@@ -121,7 +121,7 @@ def fetch(
     Parameters
     ----------
     dest
-        Defaults to the last place `acbkit.paths.source` looks — the user cache.
+        Defaults to the last place `kairoskit.paths.source` looks — the user cache.
     games
         Pull tracking only for these ids. None pulls all. Events,
         metadata and aggregates always arrive with the clone.
@@ -182,7 +182,7 @@ def fetch(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Thin CLI: parse, call the library, print. `python -m acbkit.fetch`."""
+    """Thin CLI: parse, call the library, print. `python -m kairoskit.fetch`."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Download the ACB open dataset.")

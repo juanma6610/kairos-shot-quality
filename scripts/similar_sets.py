@@ -19,10 +19,10 @@ import numpy as np
 import polars as pl
 from sklearn.metrics import silhouette_score
 
-from acbkit.load import season
-from acbkit.models.playbook import TEMPLATES, Playbook, clusters, set_distances
-from acbkit.viz import court
-from acbkit.window import orient
+from kairoskit.load import season
+from kairoskit.models.playbook import TEMPLATES, Playbook, clusters, set_distances
+from kairoskit.viz import court
+from kairoskit.window import orient
 
 #: Role slots 0-4 in the reference palette's fixed categorical order; the ball is
 #: neutral ink, dashed, not a sixth hue.

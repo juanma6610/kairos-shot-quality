@@ -19,10 +19,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import polars as pl
 
-from acbkit.load import Tracked
-from acbkit.models.kinematics import K_VELOCITY
-from acbkit.models.model import IS_ATTACK, PER_SIDE
-from acbkit.window import FPS
+from kairoskit.load import Tracked
+from kairoskit.models.kinematics import K_VELOCITY
+from kairoskit.models.model import IS_ATTACK, PER_SIDE
+from kairoskit.window import FPS
 
 __all__ = ["BALL_SLOT", "ENTITIES", "FEATURES", "Sequences", "to_sequences"]
 

@@ -4,12 +4,12 @@ import numpy as np
 import polars as pl
 import pytest
 
-from acbkit.court import COURT_ZONES, FIBA
-from acbkit.models import matchups
-from acbkit.models.kinematics import REACTION_TIME, TOP_SPEED
-from acbkit.models.matchups import GUARD_WEIGHTS, Matchups
-from acbkit.models.model import ModelError
-from acbkit.window import FPS
+from kairoskit.court import COURT_ZONES, FIBA
+from kairoskit.models import matchups
+from kairoskit.models.kinematics import REACTION_TIME, TOP_SPEED
+from kairoskit.models.matchups import GUARD_WEIGHTS, Matchups
+from kairoskit.models.model import ModelError
+from kairoskit.window import FPS
 
 #: Five attackers spread over the attacking half, and the ball at the top.
 ATTACKERS = [(-25.0, 20.0), (-25.0, -20.0), (-15.0, 0.0), (-38.0, 12.0), (-38.0, -12.0)]
@@ -310,7 +310,7 @@ def test_only_defenders_with_an_assignment_get_a_row():
 
 # ------------------------------------------------------------------ pressure
 
-from acbkit.models.matchups import PRESSURE_HALF
+from kairoskit.models.matchups import PRESSURE_HALF
 
 MAN_SPOTS = [spot(k) for k in range(5)]
 
@@ -455,7 +455,7 @@ def helping(guards, *, handler=102, at=None) -> pl.DataFrame:
 
 def test_guarding_spots_are_not_help_even_in_the_paint():
     """The corner attackers' defenders stand in the paint on their normal spot."""
-    from acbkit.court import in_paint
+    from kairoskit.court import in_paint
 
     assert in_paint(*spot(3)) and in_paint(*spot(4))
     h = helping([MAN_TO_MAN] * 50)

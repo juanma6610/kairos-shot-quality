@@ -6,7 +6,7 @@ Runs on the miniature cache.
 import polars as pl
 import pytest
 
-from acbkit.load import Game, Season, load_game, season
+from kairoskit.load import Game, Season, load_game, season
 from tests.conftest import AWAY_PLAYERS, AWAY_TEAM, GAME_IDS, HOME_PLAYERS, HOME_TEAM
 
 N_PLAYERS = len(HOME_PLAYERS) + len(AWAY_PLAYERS)
@@ -21,7 +21,7 @@ def game(mini_cache) -> Game:
 
 
 def test_season_and_load_game_find_the_cache_from_its_env_var(mini_cache, monkeypatch):
-    monkeypatch.setenv("ACBKIT_CACHE", str(mini_cache.root))
+    monkeypatch.setenv("kairoskit_CACHE", str(mini_cache.root))
     assert season().game_ids == sorted(GAME_IDS)
     assert load_game(GAME_IDS[1]).game_id == GAME_IDS[1]
 
@@ -99,7 +99,7 @@ def test_tracking_carries_team_id(game):
 
 
 def test_a_game_is_a_tracked_handle_narrowed_to_one_game(game, mini_cache):
-    from acbkit.load import Tracked
+    from kairoskit.load import Tracked
 
     pooled = Tracked(cache=mini_cache)
     assert isinstance(game, Tracked)
@@ -129,7 +129,7 @@ def test_field_goal_attempts_drop_fouled_misses_only(game):
 
 
 def test_the_timeline_is_every_event_once_in_frame_order(game):
-    from acbkit.load import TIMELINE_TYPES
+    from kairoskit.load import TIMELINE_TYPES
 
     tl = game.timeline
     expected = sum(

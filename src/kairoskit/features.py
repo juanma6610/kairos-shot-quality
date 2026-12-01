@@ -21,7 +21,7 @@ from functools import cached_property
 import numpy as np
 import polars as pl
 
-from acbkit.court import (
+from kairoskit.court import (
     CORNER_THREES,
     FIBA,
     PAINT_ZONES,
@@ -29,19 +29,19 @@ from acbkit.court import (
     distance,
     distance_to_hoop,
 )
-from acbkit.load import Tracked
-from acbkit.models.control import CONTROL_KAPPA, Control, p_attack
-from acbkit.models.kinematics import (
+from kairoskit.load import Tracked
+from kairoskit.models.control import CONTROL_KAPPA, Control, p_attack
+from kairoskit.models.kinematics import (
     K_ACCELERATION,
     K_VELOCITY,
     Kinematics,
     time_to_reach,
 )
-from acbkit.models.matchups import Matchups
-from acbkit.models.model import IS_ATTACK
-from acbkit.models.playbook import Playbook
-from acbkit.models.space import LANE_OPEN_DISTANCE, Space, to_segment
-from acbkit.window import FPS, orient
+from kairoskit.models.matchups import Matchups
+from kairoskit.models.model import IS_ATTACK
+from kairoskit.models.playbook import Playbook
+from kairoskit.models.space import LANE_OPEN_DISTANCE, Space, to_segment
+from kairoskit.window import FPS, orient
 
 __all__ = ["BLOCKS", "MIN_LEVEL_SHOTS", "SPACE_RADIUS", "ShotFeatures", "xy"]
 

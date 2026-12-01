@@ -1,4 +1,4 @@
-"""A FIBA court as Plotly shapes, from `acbkit.court`'s numbers.
+"""A FIBA court as Plotly shapes, from `kairoskit.court`'s numbers.
 
 Two layouts. The **half court** stands the attacked basket at the top, seen from
 the hoop: display x is the court's y (the attacker's left is on the viewer's
@@ -17,7 +17,7 @@ import math
 import numpy as np
 import plotly.graph_objects as go
 
-from acbkit.court import FIBA, Court
+from kairoskit.court import FIBA, Court
 from app import palette
 
 #: Radius of the free-throw and centre circles, in feet: 1.8 m.

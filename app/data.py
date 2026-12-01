@@ -1,6 +1,6 @@
 """The tables `app/build.py` wrote, read once per process and cached.
 
-Where: `$ACBKIT_APP_DIR`, else `<acbkit cache>/app`. Every loader returns a
+Where: `$kairoskit_APP_DIR`, else `<kairoskit cache>/app`. Every loader returns a
 polars `DataFrame`; views filter what they need.
 """
 
@@ -12,11 +12,11 @@ from pathlib import Path
 import polars as pl
 import streamlit as st
 
-from acbkit.paths import cache as locate_cache
+from kairoskit.paths import cache as locate_cache
 
 
 def app_dir() -> Path:
-    if env := os.environ.get("ACBKIT_APP_DIR"):
+    if env := os.environ.get("kairoskit_APP_DIR"):
         return Path(env).expanduser()
     return locate_cache().root / "app"
 

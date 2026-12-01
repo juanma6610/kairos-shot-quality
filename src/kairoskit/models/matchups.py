@@ -32,9 +32,9 @@ import numpy as np
 import polars as pl
 from scipy.optimize import linear_sum_assignment
 
-from acbkit.court import COURT_ZONES, FIBA, distance, distance_to_hoop, in_paint
-from acbkit.models.kinematics import COD_MIN_SPEED, oriented_velocity, time_to_reach
-from acbkit.models.model import (
+from kairoskit.court import COURT_ZONES, FIBA, distance, distance_to_hoop, in_paint
+from kairoskit.models.kinematics import COD_MIN_SPEED, oriented_velocity, time_to_reach
+from kairoskit.models.model import (
     IS_ATTACK,
     PER_SIDE,
     Model,
@@ -45,8 +45,8 @@ from acbkit.models.model import (
     viterbi,
     window_sum,
 )
-from acbkit.models.space import LANE_OPEN_DISTANCE, court_zone, to_segment
-from acbkit.window import FPS
+from kairoskit.models.space import LANE_OPEN_DISTANCE, court_zone, to_segment
+from kairoskit.window import FPS
 
 __all__ = [
     "BEHIND_PENALTY",
@@ -823,7 +823,7 @@ def expected_pressure() -> pl.DataFrame:
     """
     zone = pl.Enum(COURT_ZONES)
     return pl.read_csv(
-        files("acbkit.models") / "expected_pressure.csv",
+        files("kairoskit.models") / "expected_pressure.csv",
         schema_overrides={"attackerZone": zone, "ballZone": zone},
     ).select("attackerZone", "ballZone", "onBall", "expectedPressure")
 

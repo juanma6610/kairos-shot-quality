@@ -77,7 +77,7 @@ class Model:
                 f"these frames carry no `sign`, so they have not been oriented. "
                 f"Handle methods orient for you — game.event_windows(...), "
                 f"game.clock_window(...) — or call "
-                f"acbkit.window.orient(frames, game.signs) yourself."
+                f"kairoskit.window.orient(frames, game.signs) yourself."
             )
         if missing:
             raise ModelError(

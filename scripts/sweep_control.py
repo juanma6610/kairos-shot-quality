@@ -1,4 +1,4 @@
-"""Fit ACCELERATION_TIME and CONTROL_KAPPA for `acbkit.models.control.Control`.
+"""Fit ACCELERATION_TIME and CONTROL_KAPPA for `kairoskit.models.control.Control`.
 
     uv run python scripts/sweep_control.py
 
@@ -31,9 +31,9 @@ import polars as pl
 from scipy.optimize import minimize
 from scipy.special import log_ndtr
 
-from acbkit.court import FIBA
-from acbkit.load import season
-from acbkit.models.kinematics import (
+from kairoskit.court import FIBA
+from kairoskit.load import season
+from kairoskit.models.kinematics import (
     Kinematics,
     arrival_time,
     oriented_velocity,
@@ -273,7 +273,7 @@ def uncertainty(c: dict, tau: float) -> None:
 
 def rebounds() -> None:
     """Spearman against Fujimura on 629 rebounds: held-out log-loss, intercept allowed."""
-    from acbkit.models.control import Control
+    from kairoskit.models.control import Control
 
     t = season().tracked
     reb = (

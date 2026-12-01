@@ -1,4 +1,4 @@
-"""Fixtures for the acbkit suite.
+"""Fixtures for the kairoskit suite.
 
 Two worlds, deliberately kept apart:
 
@@ -13,8 +13,8 @@ import json
 
 import pytest
 
-from acbkit.paths import AGGREGATES, Cache, DataNotFoundError, Source
-from acbkit.paths import source as locate_source
+from kairoskit.paths import AGGREGATES, Cache, DataNotFoundError, Source
+from kairoskit.paths import source as locate_source
 
 HOME_TEAM, AWAY_TEAM = 1, 2
 HOME_PLAYERS = {101: "9", 102: "7", 103: "5", 104: "12", 105: "21"}
@@ -458,7 +458,7 @@ def mini(tmp_path_factory) -> Source:
 @pytest.fixture(scope="session")
 def mini_cache(mini, tmp_path_factory) -> Cache:
     """`mini`, converted once for the whole session."""
-    from acbkit.convert import convert
+    from kairoskit.convert import convert
 
     cache = Cache(tmp_path_factory.mktemp("mini-cache"))
     convert(mini, cache)

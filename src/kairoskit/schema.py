@@ -1,6 +1,6 @@
 """What every cached table carries: column -> type, as `convert` writes it.
 
-The format acbkit promises. `validate.check_cache` holds the cache to it from the
+The format kairoskit promises. `validate.check_cache` holds the cache to it from the
 parquet footers alone, so a column that changes type without a `CACHE_VERSION`
 bump — a stale cache giving wrong numbers — is caught before anything reads it.
 

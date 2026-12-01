@@ -29,9 +29,9 @@ from sklearn.metrics import log_loss, roc_auc_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from acbkit.court import CORNER_THREES
-from acbkit.features import ShotFeatures, xy
-from acbkit.load import Tracked, season
+from kairoskit.court import CORNER_THREES
+from kairoskit.features import ShotFeatures, xy
+from kairoskit.load import Tracked, season
 
 FIGURE = Path(__file__).resolve().parents[1] / "figures" / "selection.png"
 LAG = 1  # seconds: a shot passes up being a possession still alive this much later (Goldman & Rao)

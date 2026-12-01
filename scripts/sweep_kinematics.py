@@ -18,8 +18,8 @@ rule fixed before looking at the results:
 
 import polars as pl
 
-from acbkit.load import season
-from acbkit.models.kinematics import Kinematics
+from kairoskit.load import season
+from kairoskit.models.kinematics import Kinematics
 
 #: ~10 m/s^2, the top of measured human horizontal acceleration, in ft/s^2.
 HUMAN_MAX_ACCEL = 32.8

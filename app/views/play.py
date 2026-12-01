@@ -18,9 +18,9 @@ import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from acbkit.court import FIBA, is_three
-from acbkit.models.control import Control
-from acbkit.models.space import LANE_OPEN_DISTANCE
+from kairoskit.court import FIBA, is_three
+from kairoskit.models.control import Control
+from kairoskit.models.space import LANE_OPEN_DISTANCE
 from app import court, data, nav, palette
 from app.palette import clock
 from app.views.game import team_logo

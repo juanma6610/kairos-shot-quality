@@ -3,7 +3,7 @@
 import polars as pl
 import pytest
 
-from acbkit.teamstats import box_score, ratings, totals
+from kairoskit.teamstats import box_score, ratings, totals
 
 
 class Events:

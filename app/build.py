@@ -1,11 +1,11 @@
 """Precompute what the coaching interface reads: `cache/app/*.parquet`.
 
-    uv run python -m app.build                 # every table, into $ACBKIT_CACHE/app
+    uv run python -m app.build                 # every table, into $kairoskit_CACHE/app
     uv run python -m app.build --only shots    # one table
     uv run python -m app.build --force         # rebuild tables that exist
 
 The app never touches tracking: each view reads one or two of the tables below,
-built once here from `acbkit`. Every number a view shows is in a column of these.
+built once here from `kairoskit`. Every number a view shows is in a column of these.
 
 | table | one row per |
 |---|---|
@@ -39,22 +39,22 @@ from pathlib import Path
 
 import polars as pl
 
-from acbkit.court import COURT_ZONES
-from acbkit.features import ShotFeatures
-from acbkit.load import Season, Tracked, season
-from acbkit.models.control import Control
-from acbkit.models.kinematics import K_VELOCITY
-from acbkit.models.matchups import Matchups
-from acbkit.models.playbook import (
+from kairoskit.court import COURT_ZONES
+from kairoskit.features import ShotFeatures
+from kairoskit.load import Season, Tracked, season
+from kairoskit.models.control import Control
+from kairoskit.models.kinematics import K_VELOCITY
+from kairoskit.models.matchups import Matchups
+from kairoskit.models.playbook import (
     ACTION_TABLES,
     Playbook,
     action_sequences,
     set_distances,
 )
-from acbkit.models.space import court_zone
-from acbkit.teamstats import box_score
-from acbkit.teamstats import ratings as team_ratings
-from acbkit.window import orient
+from kairoskit.models.space import court_zone
+from kairoskit.teamstats import box_score
+from kairoskit.teamstats import ratings as team_ratings
+from kairoskit.window import orient
 
 log = logging.getLogger("app.build")
 
@@ -971,7 +971,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Build the coaching interface's tables."
     )
     parser.add_argument(
-        "--cache", help="acbkit cache; default: $ACBKIT_CACHE or ./cache"
+        "--cache", help="kairoskit cache; default: $kairoskit_CACHE or ./cache"
     )
     parser.add_argument("--out", help="where to write; default: <cache>/app")
     parser.add_argument(
@@ -983,7 +983,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    from acbkit.paths import cache as locate_cache
+    from kairoskit.paths import cache as locate_cache
 
     s = season(locate_cache(args.cache))
     b = Build(season=s, out=Path(args.out) if args.out else s.cache.root / "app")

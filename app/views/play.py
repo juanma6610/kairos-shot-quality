@@ -3,23 +3,27 @@
 The unit is SkillCorner's *chance*, the play a coach means: it ends at the shot
 or turnover, and a putback starts a new one. (A possession survives an
 offensive rebound, so it can hold two plays.) One figure: the chance replayed
-on the full court, and under it a strip in seconds of the play with its events,
-phase and alignment, a cursor on the strip moving with the replay, and the
-play, pause and slider controls on the strip's own axis, so at any moment the
-phase, the event and the alignment are read together. Beside it labels, not
-numbers; then the plays most like it, each a click away.
+on the full court, with aligned event, phase and alignment lanes underneath.
+Clicking a lane seeks the replay; the slider scrubs and one Play/Pause toggle
+controls the animation. Beside it labels, not numbers; then the plays most like it, each a click away.
 """
 
 from __future__ import annotations
+
+from functools import partial
+from html import escape
 
 import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from acbkit.court import FIBA
+from acbkit.court import FIBA, is_three
+from acbkit.models.control import Control
+from acbkit.models.space import LANE_OPEN_DISTANCE
 from app import court, data, nav, palette
 from app.palette import clock
+from app.views.game import team_logo
 
 #: Playback: every second tracking frame, so 80 ms a step.
 FRAME_MS = 80
@@ -27,7 +31,47 @@ FRAME_MS = 80
 TRAIL_SECONDS = 1.0
 _PLAYBACK_HZ = 12.5
 _TRACKING_HZ = 25
-MARKER, BALL = 14, 9
+MARKER, BALL = 22, 7
+#: The shadow under each disc, in ft down and to the right.
+SHADOW_OFFSET = 0.35
+#: The scoreboard above the court and the phase box below it: their height in
+#: ft, the gap to the court, and the half-widths of the board's three blocks and
+#: of the box.
+BOARD_HEIGHT, BOARD_GAP = 5.5, 0.8
+BOARD_CLOCK, BOARD_TEAM, PHASE_HALF = 8.0, 14.0, 30.0
+#: The width of each team's score beside the clock.
+_BOARD_SCORE = 6.0
+#: Court traces each animation frame replaces: court control ×2, passing lanes,
+#: trails ×2, matchups, shadows, players, screens, ball trail, ball, scoreboard
+#: text, phase text, strip cursor. The optional layers stay in every frame, empty
+#: when switched off, so the count never changes.
+_N_ANIMATED = 14
+#: The optional layers a coach can switch on over the replay.
+LAYERS = ("Passing lanes", "Court control")
+#: An open lane's funnel is this wide either side at the receiver, as on the
+#: Shot view: the reach within which `Space.passing_lanes` puts a defender in it.
+FUNNEL_HALF = LANE_OPEN_DISTANCE
+#: Screens ship as a single frame. One is drawn, and its players lit, while the
+#: screener stands set: slower than `SET_SPEED` ft/s (smoothed over 3 steps),
+#: the run holding the slowest step within `_SET_BEFORE` / `_SET_AFTER` tracking
+#: frames (0.4 s) of the event's frame, and no further from it: uncapped, sets ran
+#: to 3 s and the bar lingered. Screeners move at a median 4.4 ft/s on the frame
+#: itself (they slide in; tracking jitters); at 4 ft/s a set is found on 80% of
+#: screens (4 games), the rest never stop and get `_SET_FALLBACK` frames each side.
+SET_SPEED = 4.0
+_SET_BEFORE, _SET_AFTER, _SET_FALLBACK = 10, 10, 10
+_SCREEN_TYPES = ("pick", "off_ball_screen")
+#: The bar sits this far in front of the screener, this long each side, in ft.
+#: Halfway to the defender when closer than twice the offset: the screened
+#: defender is a median 3.8 ft from the screener, under 3 ft on a quarter of picks.
+SCREEN_OFFSET, SCREEN_HALF = 2.2, 1.8
+#: On the floor the ball grows this many px per ft of `ballZ`, so a dribble
+#: bounces, up to `DRIBBLE_TOP` ft (dribbles peak near 4); in flight (a shot or
+#: pass) it keeps one size and leaves a trail instead.
+BALL_GROW, DRIBBLE_TOP = 1.0, 5.0
+#: The scrubber's overhang each side, as a share of the plot's width: Plotly's
+#: 10 px step inset on a plot about 900 px wide.
+_SLIDER_INSET = 0.011
 #: Tracking frames an instantaneous event stays highlighted: 0.8 s.
 _HOLD_FRAMES = 20
 #: Events whose participants light up while they happen, and whose names join the
@@ -43,11 +87,13 @@ _HIGHLIGHT = (
     "pass",
 )
 _QUIET = ("pass",)
-#: Where the strip's x axis starts, as a share of the figure's width: the lane
-#: names and the play and pause buttons sit in the gap to its left.
-_STRIP_LEFT = 0.17
 #: The strip's lanes on its y axis.
-_LANE_EVENTS, _LANE_PHASE, _LANE_ALIGN = 2.55, 1.5, 0.5
+_LANE_EVENTS, _LANE_PHASE, _LANE_ALIGN = 2.5, 1.5, 0.5
+#: The pressure lane: `_PRESSURE_FLOOR` at its foot, 1 at its foot +
+#: `_PRESSURE_SPAN`. Pressure on the handler sits at 0.61-0.77 (quartiles, one
+#: game) and rarely below 0.4, so from 0 the line would look flat.
+_LANE_PRESSURE, _PRESSURE_SPAN, _PRESSURE_FLOOR = 3.3, 0.9, 0.4
+_LANE_TOP = _LANE_PRESSURE + _PRESSURE_SPAN + 0.1
 
 #: Timeline events: the actions an offence runs, labelled; the outcomes, marked;
 #: the rest (passes, closeouts, free throws) as quiet dots.
@@ -57,6 +103,9 @@ _PRETTY = {"off_ball_screen": "screen", "free_throw": "free throw"}
 #: Phases, in order, each a step of one ramp.
 _PHASES = ("transition", "advance", "set", "late", "finish")
 _PHASE_FILL = palette.PHASE_FILL
+#: Shown names where they differ from `Playbook`'s: from the shot on, the play
+#: is the fight for the rebound.
+_PHASE_NAME = {"finish": "rebound"}
 _ALIGNED, _UNSTRUCTURED = palette.ALIGNED, palette.UNSTRUCTURED
 
 
@@ -72,43 +121,70 @@ def render(s: nav.State) -> None:
         return
     chance = hit.row(0, named=True)
     off, dfn = data.team_name(chance["offTeamId"]), data.team_name(chance["defTeamId"])
+    events = _events(chance)
+    shots = data.table("shots").filter(pl.col("chanceId") == chance["chanceId"])
+    shot = (
+        shots.sort("startFrame").row(-1, named=True) if not shots.is_empty() else None
+    )
 
-    c_back, c_title = st.columns([1, 8])
-    if c_back.button("← " + ("Shot" if s.shot else "Game")):
-        if s.shot:
-            nav.go(view="shot", shot=s.shot, chance=None)
-        nav.go(
-            view="game", game=chance["gameId"], team=chance["offTeamId"], chance=None
+    c_title, c_switch = st.columns([8, 1.4], vertical_alignment="center")
+    with c_switch:
+        nav.switcher(
+            "play",
+            game=chance["gameId"],
+            team=chance["offTeamId"],
+            shot=s.shot or (shot["shotId"] if shot else None),
+            chance=chance["chanceId"],
         )
-    c_title.subheader(
-        f"{off} play · Q{chance['period']} {clock(chance['startGameClock'])}–"
-        f"{clock(chance['endGameClock'])} · v {dfn} · {chance['points']} pts"
+    c_title.markdown(
+        _play_title(chance, events, shot, off, dfn),
+        unsafe_allow_html=True,
     )
 
     frames = _frames(chance)
-    events = _events(chance)
     c_court, c_panel = st.columns([3, 1])
-    with c_court:
-        key = f"replay-{chance['chanceId']}-{st.session_state.get('nonce', 0)}"
-        event = st.plotly_chart(
-            replay(frames, chance, events),
-            on_select="rerun",
+    # The layer chips and the replay share one box (style: `st-key-replay-box`).
+    with c_court, st.container(key="replay-box", gap=None):
+        layers = (
+            st.pills(
+                "Layers",
+                LAYERS,
+                selection_mode="multi",
+                key="play-layers",
+                label_visibility="collapsed",
+            )
+            or []
+        )
+        step_frames = np.sort(frames["frameIdx"].unique().to_numpy())
+        position_key = f"replay-position-{chance['chanceId']}"
+        version_key = f"replay-version-{chance['chanceId']}"
+        start_at = int(st.session_state.get(position_key, 0))
+        version = int(st.session_state.get(version_key, 0))
+        key = f"replay-{chance['chanceId']}-{version}"
+        st.plotly_chart(
+            replay(
+                frames,
+                chance,
+                events,
+                start_at=start_at,
+                lanes="Passing lanes" in layers,
+                control="Court control" in layers,
+            ),
+            on_select=partial(
+                _seek_replay,
+                key=key,
+                chance=chance,
+                step_frames=step_frames,
+                position_key=position_key,
+                version_key=version_key,
+            ),
             selection_mode="points",
             key=key,
             config={"displayModeBar": False},
             width="stretch",
         )
-        if shot_id := _selected_shot(event):
-            st.session_state["nonce"] = st.session_state.get("nonce", 0) + 1
-            nav.go(
-                view="shot",
-                shot=shot_id,
-                game=chance["gameId"],
-                team=chance["offTeamId"],
-            )
     with c_panel:
-        _panel(chance, events)
-    _similar(chance, chances)
+        _panel(frames, events, chance, chances)
 
 
 # ----------------------------------------------------------------------- data
@@ -134,81 +210,147 @@ def _frames(chance: dict) -> pl.DataFrame:
 
 
 def _events(chance: dict) -> pl.DataFrame:
-    """The chance's events in order, with `seconds` into the play."""
+    """The chance's events in order, with `seconds` into the play, `label` in
+    plain words (the data ships camelCase: `stepUp` → `step up`) and the second
+    participant's `partnerName`."""
+    names = (
+        data.table("players")
+        .filter(pl.col("gameId") == chance["gameId"])
+        .select(partnerId="playerId", partnerName="name")
+    )
     return (
         data.table("timeline")
         .filter(pl.col("chanceId") == chance["chanceId"])
+        .join(names, on="partnerId", how="left")
         .with_columns(
             seconds=(pl.col("startFrame") - chance["startFrame"]) / _TRACKING_HZ,
             pretty=pl.col("type").replace(_PRETTY),
+            label=pl.col("label")
+            .str.replace_all(r"([a-z])([A-Z])", "$1 $2")
+            .str.to_lowercase(),
         )
         .sort("startFrame", "type")
+    )
+
+
+def _play_title(
+    chance: dict, events: pl.DataFrame, shot: dict | None, off: str, dfn: str
+) -> str:
+    """Matchup title with only the shot type and outcome."""
+    if shot is None:
+        terminal = events.filter(
+            pl.col("type").is_in(("turnover", "foul", "free_throw"))
+        )
+        terminal_event = (
+            terminal.row(-1, named=True) if not terminal.is_empty() else None
+        )
+        title = terminal_event["pretty"].title() if terminal_event else "Possession"
+        detail = (
+            terminal_event["label"].title()
+            if terminal_event
+            and terminal_event["type"] == "free_throw"
+            and terminal_event["label"]
+            else ""
+        )
+    else:
+        title = (shot["shotType"] or "Shot").replace("_", " ").title()
+        detail = "Made" if shot["outcome"] else "Missed"
+
+    return (
+        '<div class="play-matchup-title">'
+        '<div class="play-matchup-team">'
+        f"{team_logo(chance['offTeamId'], off, width=40)}"
+        f"<span><small>Attack</small>{escape(off)}</span></div>"
+        '<div class="play-matchup-action">'
+        f"<strong>{escape(title)}</strong>"
+        f"<small>{escape(detail)}</small></div>"
+        '<div class="play-matchup-team">'
+        f"<span><small>Defense</small>{escape(dfn)}</span>"
+        f"{team_logo(chance['defTeamId'], dfn, width=40)}</div></div>"
     )
 
 
 # --------------------------------------------------------------------- figure
 
 
-def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figure:
+def replay(
+    frames: pl.DataFrame,
+    chance: dict,
+    events: pl.DataFrame,
+    *,
+    start_at: int = 0,
+    lanes: bool = False,
+    control: bool = False,
+) -> go.Figure:
     """The court above, the strip below, one figure.
 
-    Each animation frame replaces the first six traces: the two teams' trails,
-    the matchup lines, the players and the ball, the clock, and the cursor on the
-    strip. While an event happens its participants are ringed in white and its
-    name joins the clock line. The strip's
+    Each animation frame replaces the first `_N_ANIMATED` traces: when switched
+    on, each team's court control and the open passing lanes; the two
+    teams' trails, the matchup lines, the players' shadows, the players, the ball,
+    the scoreboard's clocks, the phase box's text and the cursor on the strip.
+    While an event happens its participants are ringed, a screen gets its bar, and its
+    name joins the phase box. The strip's
     own marks are static traces after those. Frames are plain dicts, not Plotly
     objects, which is what makes a few hundred of them quick, and nothing in a
     frame touches the layout, so the browser need not redraw it.
     """
     fig = court.full_court()
     fig.update_xaxes(domain=[0.0, 1.0])
+    yl = FIBA.y_limit
     fig.update_yaxes(
-        domain=[0.28, 1.0],
-        range=[-FIBA.y_limit - court.PAD, FIBA.y_limit + court.PAD + 1.0],
+        domain=[0.36, 1.0],
+        range=[
+            -yl - BOARD_GAP - BOARD_HEIGHT - 0.4,
+            yl + BOARD_GAP + BOARD_HEIGHT + 0.4,
+        ],
     )
-    length = (chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ
+    _scoreboard(fig, chance)
+    length = max((chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ, 1.0)
     fig.update_layout(
         xaxis2={
-            "domain": [_STRIP_LEFT, 1.0],
+            "domain": [0.0, 1.0],
             "anchor": "y2",
-            "range": [-0.3, max(length, 1.0) + 1.2],
+            "range": [0.0, length],
             "ticksuffix": " s",
-            "showgrid": False,
+            "showgrid": True,
+            "gridcolor": palette.GRID,
             "linecolor": palette.AXIS,
             "fixedrange": True,
             "zeroline": False,
             "tickfont": {"size": 10, "color": palette.INK_SECONDARY},
         },
         yaxis2={
-            "domain": [0.0, 0.24],
+            "domain": [0.02, 0.33],
             "anchor": "x2",
-            "range": [0.0, 3.4],
-            "tickvals": [_LANE_ALIGN, _LANE_PHASE, _LANE_EVENTS],
-            "ticktext": ["alignment", "phase", "events"],
+            "range": [0.0, _LANE_TOP],
+            "tickvals": [
+                _LANE_ALIGN,
+                _LANE_PHASE,
+                _LANE_EVENTS,
+                _LANE_PRESSURE + _PRESSURE_SPAN / 2,
+            ],
+            "ticktext": ["ALIGNMENT", "PHASE", "EVENTS", "PRESSURE"],
             "showgrid": False,
             "fixedrange": True,
             "zeroline": False,
-            "tickfont": {"size": 11, "color": palette.INK_SECONDARY},
+            "tickfont": {"size": 10, "color": palette.INK_SECONDARY},
         },
-        height=680,
-        margin={"l": 0, "r": 8, "t": 0, "b": 70},
+        height=800,
+        margin={"l": 78, "r": 8, "t": 0, "b": 86},
     )
 
-    steps = _steps(frames, chance["startFrame"], events)
+    score = data.table("score").filter(pl.col("gameId") == chance["gameId"])
+    cells = _control_cells(chance["gameId"], chance["chanceId"]) if control else None
+    steps = _steps(frames, chance, events, score, lanes=lanes, cells=cells)
     if steps:
-        fig.add_traces(steps[0]["data"])
+        start_at = min(max(start_at, 0), len(steps) - 1)
+        fig.add_traces(steps[start_at]["data"])
     else:  # nothing to replay: the strip alone, with an empty cursor
-        fig.add_traces(
-            [
-                _trail([], [], palette.ATTACK_DIM),
-                _trail([], [], palette.DEFENCE_DIM),
-                _matchups([], []),
-                _cursor(None),
-                _cursor(None),
-                _cursor(None),
-            ]
-        )
-    _strip(fig, chance, events)
+        start_at = 0
+        fig.add_traces([_cursor(None) for _ in range(_N_ANIMATED)])
+    step_frames = frames["frameIdx"].unique(maintain_order=True).to_numpy()
+    _strip(fig, chance, events, step_frames)
+    _pressure_lane(fig, frames, chance)
 
     if steps:
         fig.update(frames=[{k: v for k, v in f.items() if k != "label"} for f in steps])
@@ -217,7 +359,15 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
             "mode": "immediate",
             "transition": {"duration": 0},
         }
-        labels = [f["label"] for f in steps]
+        # The scrubber: one step per playback interval of the play's time axis,
+        # each showing the last frame at or before it, so the bar is linear in
+        # time and its grip stays under the strip's cursor.
+        secs = (step_frames - chance["startFrame"]) / _TRACKING_HZ
+        grid = np.arange(round(length * _PLAYBACK_HZ) + 1) / _PLAYBACK_HZ
+        shown = np.clip(
+            np.searchsorted(secs, grid, side="right") - 1, 0, len(steps) - 1
+        )
+        active = int(np.clip(round(secs[start_at] * _PLAYBACK_HZ), 0, len(grid) - 1))
         fig.update_layout(
             updatemenus=[
                 {
@@ -225,18 +375,17 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
                     "showactive": True,
                     "active": -1,
                     "x": 0.0,
-                    "y": -0.015,
+                    "y": 0.445,
                     "xanchor": "left",
-                    "yanchor": "top",
+                    "yanchor": "middle",
                     "direction": "left",
-                    "pad": {"r": 6, "t": 0},
+                    "pad": {"r": 6, "t": 0, "b": 0},
                     "bgcolor": palette.SURFACE,
                     "bordercolor": palette.AXIS,
                     "font": {"color": palette.INK, "family": palette.FONT, "size": 12},
-                    # One button: `args` plays, `args2` (its active state) pauses.
                     "buttons": [
                         {
-                            "label": "▶ ❚❚",
+                            "label": "▶",
                             "method": "animate",
                             "args": [
                                 None,
@@ -253,27 +402,32 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
             ],
             sliders=[
                 {
-                    "x": _STRIP_LEFT,
-                    "y": -0.015,
-                    "len": 1.0 - _STRIP_LEFT,
+                    # Plotly puts the first and last step `stepInset` (10 px) in
+                    # from the bar's ends: widened by that, they meet the axis.
+                    "x": -_SLIDER_INSET,
+                    "len": 1.0 + 2 * _SLIDER_INSET,
+                    "y": -0.035,
                     "xanchor": "left",
                     "yanchor": "top",
-                    "pad": {"t": 0, "b": 0},
+                    "pad": {"t": 0, "b": 0, "l": 0, "r": 0},
                     "currentvalue": {"visible": False},
-                    "tickcolor": palette.AXIS,
                     "bordercolor": palette.AXIS,
-                    "bgcolor": palette.GRID,
-                    "activebgcolor": palette.US,
-                    "minorticklen": 0,
+                    "borderwidth": 1,
+                    "bgcolor": palette.INK_SECONDARY,
+                    "activebgcolor": palette.INK,
+                    "tickwidth": 0,
                     "ticklen": 0,
-                    "font": {"size": 10, "color": palette.INK_SECONDARY},
+                    "minorticklen": 0,
+                    "font": {"size": 1, "color": "rgba(0, 0, 0, 0)"},
+                    "active": active,
                     "steps": [
                         {
                             "method": "animate",
-                            "label": lab if i % max(1, len(labels) // 8) == 0 else "",
-                            "args": [[str(i)], still],
+                            "label": "",
+                            "value": str(g),
+                            "args": [[str(int(j))], still],
                         }
-                        for i, lab in enumerate(labels)
+                        for g, j in enumerate(shown)
                     ],
                 }
             ],
@@ -281,14 +435,41 @@ def replay(frames: pl.DataFrame, chance: dict, events: pl.DataFrame) -> go.Figur
     return fig
 
 
-def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list[dict]:
-    """One Plotly frame per playback step, as dicts: trails, matchup lines,
-    players and ball, the clock, and the strip cursor; plus the step's clock
-    `label`. `events` says who to ring and what to name on each step."""
+def _steps(
+    frames: pl.DataFrame,
+    chance: dict,
+    events: pl.DataFrame,
+    score: pl.DataFrame,
+    *,
+    lanes: bool = False,
+    cells: pl.DataFrame | None = None,
+) -> list[dict]:
+    """One Plotly frame per playback step, as dicts, the `_N_ANIMATED` traces
+    `replay` lists; plus the step's clock `label`. `events` says who to ring and
+    what to name on each step, the chance's `phases` what the phase box says, and
+    the game's `score` rows each team's points on the scoreboard."""
     if frames.is_empty():
         return []
+    start_frame = chance["startFrame"]
+    # Each team's running score: points landed by a frame, by binary search.
+    landed = {}
+    for team in (chance["offTeamId"], chance["defTeamId"]):
+        rows = score.filter(pl.col("offTeamId") == team).sort("endFrame")
+        landed[team] = (
+            rows["endFrame"].to_numpy(),
+            np.concatenate([[0], np.cumsum(rows["points"].to_numpy())]),
+        )
+
+    def points(team: int, frame: int) -> int:
+        ends, total = landed[team]
+        return int(total[np.searchsorted(ends, frame, side="right")])
+
+    phases = chance.get("phases") or []
+    p_start = np.array([p["startFrame"] for p in phases], dtype=float)
+    p_end = np.array([p["endFrame"] for p in phases], dtype=float)
     live = events.filter(pl.col("type").is_in(_HIGHLIGHT))
-    e_start = live["startFrame"].to_numpy()
+    e_screen = live["type"].is_in(_SCREEN_TYPES).to_numpy()
+    e_start = live["startFrame"].to_numpy().copy()
     e_end = np.maximum(
         live["endFrame"].fill_null(live["startFrame"]).to_numpy(),
         e_start + _HOLD_FRAMES,
@@ -298,6 +479,12 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
         for t, lab in zip(live["pretty"], live["label"].fill_null(""), strict=True)
     ]
     e_quiet = live["type"].is_in(_QUIET).to_numpy()
+    # The ball's flights, release to arrival: it leaves a trail, not growing.
+    flights = events.filter(pl.col("type").is_in(("shot", "pass")))
+    f_start = flights["startFrame"].to_numpy()
+    f_end = flights["endFrame"].fill_null(flights["startFrame"]).to_numpy()
+    f_shot = (flights["type"] == "shot").to_numpy()
+    ball_path: list[tuple[int, float, float]] = []
     e_who = [
         [p for p in pair if p is not None]
         for pair in zip(
@@ -308,6 +495,9 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
             strict=True,
         )
     ]
+    for k in np.flatnonzero(e_screen):
+        if len(e_who[k]) == 2:
+            e_start[k], e_end[k] = _set_window(frames, e_who[k][1], int(e_start[k]))
     guard = (
         frames["guardingId"].fill_null(-1).to_numpy()
         if "guardingId" in frames.columns
@@ -332,10 +522,20 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
             "period",
             "ballHandlerId",
             "frameIdx",
+            "laneOpen",
         )
     }
+    # Court control: each frame's cells, attack and defence, as None-separated
+    # rings for one filled trace a team.
+    regions: dict[int, dict[bool, tuple[list, list]]] = {}
+    if cells is not None:
+        for r in cells.iter_rows(named=True):
+            xs, ys = regions.setdefault(
+                r["frameIdx"], {True: ([], []), False: ([], [])}
+            )[r["teamId"] == chance["offTeamId"]]
+            xs += [*r["cellX"], r["cellX"][0], None]
+            ys += [*r["cellY"], r["cellY"][0], None]
     jersey, name = frames["jersey"].to_list(), frames["name"].to_list()
-    clock_at = (0.0, FIBA.y_limit + 1.2)  # above the court, inside its padding
 
     history: dict[int, list[tuple[float, float]]] = {}
     out = []
@@ -349,6 +549,33 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
             tx += [p[0] for p in path[-trail_n:]] + [None]
             ty += [p[1] for p in path[-trail_n:]] + [None]
         handler = cols["ballHandlerId"][a]
+        # Open passing lanes from the handler: a funnel to each open teammate.
+        fx, fy = [], []
+        at = {int(pid[i]): i for i in range(b - a)}
+        held = handler is not None and not np.isnan(handler)  # NaN: ball in the air
+        if lanes and held and int(handler) in at:
+            h = at[int(handler)]
+            for i in range(b - a):
+                if not cols["laneOpen"][a + i] or i == h:
+                    continue
+                dx, dy = x[i] - x[h], y[i] - y[h]
+                norm = float(np.hypot(dx, dy)) or 1.0
+                ox, oy = -dy / norm * FUNNEL_HALF, dx / norm * FUNNEL_HALF
+                fx += [
+                    float(x[h]),
+                    float(x[i] + ox),
+                    float(x[i] - ox),
+                    float(x[h]),
+                    None,
+                ]
+                fy += [
+                    float(y[h]),
+                    float(y[i] + oy),
+                    float(y[i] - oy),
+                    float(y[h]),
+                    None,
+                ]
+        own = regions.get(int(cols["frameIdx"][a]), {True: ([], []), False: ([], [])})
         ringed = (
             (pid == handler) if handler is not None else np.zeros(b - a, dtype=bool)
         )
@@ -365,77 +592,178 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
         active = np.flatnonzero((e_start <= frame_idx) & (frame_idx <= e_end))
         involved = {p for k in active for p in e_who[k]}
         lit = np.isin(pid, list(involved)) if involved else np.zeros(b - a, dtype=bool)
+        # Screens under way: a bar in front of the screener, across the line to
+        # the defender guarding the screened player (else that player).
+        sx, sy = [], []
+        for k in active:
+            if not e_screen[k] or len(e_who[k]) < 2:
+                continue
+            screened, screener = e_who[k][0], e_who[k][1]
+            if screener not in where:
+                continue
+            target = next(
+                (int(pid[i]) for i in range(b - a) if int(guard[a + i]) == screened),
+                screened,
+            )
+            if target not in where:
+                continue
+            (x0, y0), (x1, y1) = where[screener], where[target]
+            dx, dy = x1 - x0, y1 - y0
+            norm = float(np.hypot(dx, dy)) or 1.0
+            ux, uy = dx / norm, dy / norm
+            gap = min(SCREEN_OFFSET, norm / 2)
+            cx, cy = x0 + gap * ux, y0 + gap * uy
+            sx += [cx - SCREEN_HALF * uy, cx + SCREEN_HALF * uy, None]
+            sy += [cy + SCREEN_HALF * ux, cy - SCREEN_HALF * ux, None]
         names = [e_name[k] for k in active if not e_quiet[k]]
         label = f"Q{cols['period'][a]} {clock(float(cols['gameClock'][a]))}"
         shot_clock = cols["shotClock"][a]
-        caption = label + (
-            f" · shot clock {shot_clock:.0f}"
+        shot_text = (
+            f"{shot_clock:.0f}"
             if shot_clock is not None and not np.isnan(shot_clock)
-            else ""
+            else "–"
         )
-        if names:
-            caption += " · " + " + ".join(dict.fromkeys(names)).upper()
+        phase = next(
+            (
+                phases[k]["phase"]
+                for k in np.flatnonzero((p_start <= frame_idx) & (frame_idx < p_end))
+            ),
+            "",
+        )
+        caption = " · ".join(
+            [
+                _phase_label(phase, x, y, attack),
+                *(n.upper() for n in dict.fromkeys(names)),
+            ]
+        ).strip(" ·")
+        bx, by = float(cols["ballX"][a]), float(cols["ballY"][a])
+        bz = float(np.clip(cols["ballZ"][a], 0.0, None))
+        ball_path.append((frame_idx, bx, by))
+        in_flight = np.flatnonzero((f_start <= frame_idx) & (frame_idx <= f_end))
+        flying = bool(len(in_flight))
+        tx, ty, trail_color = [None], [None], palette.PASS_TRAIL
+        if flying:
+            k = in_flight[-1]  # the latest release
+            path = [(px, py) for f, px, py in ball_path if f >= f_start[k]]
+            tx, ty = [p[0] for p in path], [p[1] for p in path]
+            trail_color = palette.SHOT_TRAIL if f_shot[k] else palette.PASS_TRAIL
+        ball_tip = f"ball · {bz:.1f} ft up"
         out.append(
             {
                 "name": str(len(out)),
                 "label": label,
-                "traces": [0, 1, 2, 3, 4, 5],
+                "traces": list(range(_N_ANIMATED)),
                 "data": [
+                    _area(*own[True], palette.CONTROL_ATTACK, palette.CONTROL_EDGE),
+                    _area(*own[False], palette.CONTROL_DEFENCE, palette.CONTROL_EDGE),
+                    _area(fx, fy, palette.LANE_FILL, palette.ATTACK_DIM),
                     _trail(*trails[True], palette.ATTACK_DIM),
                     _trail(*trails[False], palette.DEFENCE_DIM),
                     _matchups(mx, my),
                     {
                         "type": "scatter",
+                        "mode": "markers",
+                        "x": (x + SHADOW_OFFSET).tolist(),
+                        "y": (y - SHADOW_OFFSET).tolist(),
+                        "marker": {
+                            "size": [MARKER + 4 if on else MARKER for on in lit],
+                            "color": palette.SHADOW,
+                            "line": {"width": 0},
+                        },
+                        "hoverinfo": "skip",
+                        "showlegend": False,
+                    },
+                    # Attackers filled, defenders white with a team-colour rim; the
+                    # handler ringed in the ball's colour, action players in ink.
+                    {
+                        "type": "scatter",
                         "mode": "markers+text",
-                        "x": [*x.tolist(), float(cols["ballX"][a])],
-                        "y": [*y.tolist(), float(cols["ballY"][a])],
-                        "text": [*jersey[a:b], ""],
+                        "x": x.tolist(),
+                        "y": y.tolist(),
+                        "text": [f"<b>{j}</b>" for j in jersey[a:b]],
                         "textfont": {
-                            "color": "#ffffff",
-                            "size": 9,
-                            "family": palette.FONT,
+                            "color": [
+                                "#ffffff" if t else palette.DEFENCE for t in attack
+                            ],
+                            "size": 11,
+                            "family": palette.FONT_DISPLAY,
                         },
                         "marker": {
-                            "size": [MARKER + 4 if on else MARKER for on in lit]
-                            + [BALL],
+                            "size": [MARKER + 4 if on else MARKER for on in lit],
                             "color": [
-                                palette.ATTACK if t else palette.DEFENCE for t in attack
-                            ]
-                            + [palette.BALL],
+                                palette.ATTACK if t else "#ffffff" for t in attack
+                            ],
                             "line": {
                                 "width": [
-                                    4 if on else 3 if r else 1
+                                    3.5 if on or r else 2
                                     for on, r in zip(lit, ringed, strict=True)
-                                ]
-                                + [1],
+                                ],
                                 "color": [
-                                    palette.INK if on else palette.BALL for on in lit
-                                ]
-                                + [palette.PAGE],
+                                    palette.PAGE
+                                    if on
+                                    else palette.BALL
+                                    if r
+                                    else "#ffffff"
+                                    if t
+                                    else palette.DEFENCE
+                                    for on, r, t in zip(
+                                        lit, ringed, attack, strict=True
+                                    )
+                                ],
                             },
                         },
                         "customdata": [
                             f"#{j} {n}"
                             for j, n in zip(jersey[a:b], name[a:b], strict=True)
-                        ]
-                        + [f"ball · {float(cols['ballZ'][a]):.1f} ft up"],
+                        ],
                         "hovertemplate": "<b>%{customdata}</b><extra></extra>",
                         "showlegend": False,
                     },
                     {
                         "type": "scatter",
-                        "mode": "text",
-                        "x": [clock_at[0]],
-                        "y": [clock_at[1]],
-                        "text": [caption],
+                        "mode": "lines",
+                        "x": sx or [None],
+                        "y": sy or [None],
+                        "line": {"width": 3, "color": palette.PAGE},
                         "hoverinfo": "skip",
                         "showlegend": False,
-                        "textfont": {
-                            "size": 13,
-                            "color": palette.INK_SECONDARY,
-                            "family": palette.FONT,
-                        },
                     },
+                    # The ball's path in flight, coloured by pass or shot.
+                    {
+                        "type": "scatter",
+                        "mode": "lines",
+                        "x": tx,
+                        "y": ty,
+                        "line": {"width": 3, "color": trail_color},
+                        "hoverinfo": "skip",
+                        "showlegend": False,
+                    },
+                    # The ball: its own trace, so it draws over the players and
+                    # their numbers. In flight one size, else sized by its height
+                    # (the dribble's bounce).
+                    {
+                        "type": "scatter",
+                        "mode": "markers",
+                        "x": [bx],
+                        "y": [by],
+                        "marker": {
+                            "size": BALL + 2
+                            if flying
+                            else BALL + BALL_GROW * min(bz, DRIBBLE_TOP),
+                            "color": palette.BALL,
+                            "line": {"width": 1.5, "color": palette.PAGE},
+                        },
+                        "customdata": [ball_tip],
+                        "hovertemplate": "<b>%{customdata}</b><extra></extra>",
+                        "showlegend": False,
+                    },
+                    _board_text(
+                        label,
+                        shot_text,
+                        points(chance["offTeamId"], frame_idx),
+                        points(chance["defTeamId"], frame_idx),
+                    ),
+                    _phase_text(caption),
                     _cursor((int(cols["frameIdx"][a]) - start_frame) / _TRACKING_HZ),
                 ],
             }
@@ -443,26 +771,277 @@ def _steps(frames: pl.DataFrame, start_frame: int, events: pl.DataFrame) -> list
     return out
 
 
+# ---------------------------------------------------------------- scoreboard
+
+
+def _board_y() -> tuple[float, float]:
+    """The scoreboard's bottom and top, above the court."""
+    y0 = FIBA.y_limit + BOARD_GAP
+    return y0, y0 + BOARD_HEIGHT
+
+
+def _phase_y() -> tuple[float, float]:
+    """The phase box's bottom and top, below the court."""
+    y1 = -FIBA.y_limit - BOARD_GAP
+    return y1 - BOARD_HEIGHT * 0.8, y1
+
+
+def _scoreboard(fig: go.Figure, chance: dict) -> None:
+    """The static parts of the scoreboard and phase box: blocks, score cells,
+    team names."""
+    y0, y1 = _board_y()
+    c, t = BOARD_CLOCK, BOARD_CLOCK + 2 * BOARD_TEAM
+    chip = 0.9
+    blocks = [
+        (-t, -c, palette.SURFACE),
+        (-c, c, palette.PAGE),
+        (c, t, palette.SURFACE),
+        (-c - _BOARD_SCORE, -c, palette.RAISED),
+        (c, c + _BOARD_SCORE, palette.RAISED),
+        (-t, -t + chip, palette.ATTACK),
+        (t - chip, t, palette.DEFENCE),
+    ]
+    for x0, x1, fill in blocks:
+        fig.add_shape(
+            type="rect",
+            x0=x0,
+            x1=x1,
+            y0=y0,
+            y1=y1,
+            fillcolor=fill,
+            line={"width": 0},
+            layer="below",
+        )
+    fig.add_shape(
+        type="rect",
+        x0=-t,
+        x1=t,
+        y0=y0,
+        y1=y1,
+        line={"width": 1, "color": palette.AXIS},
+        layer="below",
+    )
+    for side, team_id, role in (
+        (-1, chance["offTeamId"], "ATTACK"),
+        (1, chance["defTeamId"], "DEFENCE"),
+    ):
+        fig.add_annotation(
+            x=side * (c + BOARD_TEAM + _BOARD_SCORE / 2),
+            y=(y0 + y1) / 2,
+            text=(
+                f"<span style='font-size:9px;color:{palette.MUTED}'>{role}</span><br>"
+                f"<b>{escape(data.team_name(team_id).upper()[:16])}</b>"
+            ),
+            showarrow=False,
+            font={"family": palette.FONT_DISPLAY, "size": 13, "color": palette.INK},
+        )
+    p0, p1 = _phase_y()
+    fig.add_shape(
+        type="rect",
+        x0=-PHASE_HALF,
+        x1=PHASE_HALF,
+        y0=p0,
+        y1=p1,
+        fillcolor=palette.INK,
+        line={"width": 1, "color": palette.INK_SECONDARY},
+        layer="below",
+    )
+
+
+def _board_text(label: str, shot_clock: str, attack: int, defence: int) -> dict:
+    """The scoreboard's changing text: each team's score beside the clock, the
+    quarter and game clock, and the shot clock under it."""
+    y0, y1 = _board_y()
+    mid = (y0 + y1) / 2
+    score_x = BOARD_CLOCK + _BOARD_SCORE / 2
+    return {
+        "type": "scatter",
+        "mode": "text",
+        "x": [-score_x, 0.0, 0.0, score_x],
+        "y": [mid, mid + 1.2, mid - 1.4, mid],
+        "text": [
+            f"<b>{attack}</b>",
+            f"<b>{label}</b>",
+            f"<b>{shot_clock}</b>",
+            f"<b>{defence}</b>",
+        ],
+        "textfont": {
+            "size": [22, 16, 14, 22],
+            "color": [palette.INK, palette.INK, palette.BALL, palette.INK],
+            "family": palette.FONT_DISPLAY,
+        },
+        "hoverinfo": "skip",
+        "showlegend": False,
+    }
+
+
+def _phase_text(caption: str) -> dict:
+    """What is happening: the phase and the actions under way."""
+    p0, p1 = _phase_y()
+    return {
+        "type": "scatter",
+        "mode": "text",
+        "x": [0.0],
+        "y": [(p0 + p1) / 2],
+        "text": [caption],
+        "textfont": {
+            "size": 13,
+            "color": palette.PAGE,
+            "family": palette.FONT_DISPLAY,
+        },
+        "hoverinfo": "skip",
+        "showlegend": False,
+    }
+
+
+def _phase_label(phase: str, x: np.ndarray, y: np.ndarray, attack: np.ndarray) -> str:
+    """The phase box's name for a frame, with its counts, attackers v defenders:
+    in transition, those past half court then the trailers behind it; in the
+    rebound phase, those inside the arc, who could grab it."""
+    attack = attack.astype(bool)
+
+    def count(where: np.ndarray) -> str:
+        return f"{int((where & attack).sum())}v{int((where & ~attack).sum())}"
+
+    if phase == "transition":
+        ahead = x < 0  # oriented: the attacked hoop is at negative x
+        return f"TRANSITION {count(ahead)} · TRAIL {count(~ahead)}"
+    if phase == "finish":
+        return f"{_PHASE_NAME[phase].upper()} {count(~np.asarray(is_three(x, y)))}"
+    return phase.upper()
+
+
+def _set_window(frames: pl.DataFrame, screener: int, frame: int) -> tuple[int, int]:
+    """The tracking frames the screener stands set around a screen's `frame`."""
+    track = frames.filter(pl.col("playerId") == screener).sort("frameIdx")
+    t = track["frameIdx"].to_numpy()
+    if len(t) < 3:
+        return frame - _SET_FALLBACK, frame + _SET_FALLBACK
+    step = np.hypot(np.diff(track["x"].to_numpy()), np.diff(track["y"].to_numpy()))
+    speed = np.r_[0.0, step / np.maximum(np.diff(t), 1) * _TRACKING_HZ]
+    speed = np.convolve(speed, np.ones(3) / 3, mode="same")
+    near = np.flatnonzero((t >= frame - _SET_BEFORE) & (t <= frame + _SET_AFTER))
+    if not len(near) or speed[near].min() >= SET_SPEED:
+        return frame - _SET_FALLBACK, frame + _SET_FALLBACK
+    a = b = int(near[np.argmin(speed[near])])
+    while a > 0 and speed[a - 1] < SET_SPEED and t[a - 1] >= frame - _SET_BEFORE:
+        a -= 1
+    while (
+        b < len(t) - 1 and speed[b + 1] < SET_SPEED and t[b + 1] <= frame + _SET_AFTER
+    ):
+        b += 1
+    return int(t[a]), int(t[b])
+
+
 def _trail(xs: list, ys: list, color: str) -> dict:
+    """A team's trails. An empty line is one blank point, not no points: Plotly's
+    animation leaves a trace's last drawing up when a frame gives it none."""
     return {
         "type": "scatter",
         "mode": "lines",
-        "x": xs,
-        "y": ys,
+        "x": xs or [None],
+        "y": ys or [None],
         "line": {"width": 2, "color": color},
         "hoverinfo": "skip",
         "showlegend": False,
     }
 
 
-def _matchups(xs: list, ys: list) -> dict:
-    """Dotted lines from each defender to the attacker they guard."""
+def _area(xs: list, ys: list, fill: str, edge: str) -> dict:
+    """Filled shapes, each a closed ring, None between them: court-control
+    cells or lane funnels. One blank point when there are none, as `_trail`."""
     return {
         "type": "scatter",
         "mode": "lines",
-        "x": xs,
-        "y": ys,
-        "line": {"width": 1.2, "color": palette.MUTED, "dash": "dot"},
+        "x": xs or [None],
+        "y": ys or [None],
+        "fill": "toself",
+        "fillcolor": fill,
+        "line": {"width": 1, "color": edge},
+        "hoverinfo": "skip",
+        "showlegend": False,
+    }
+
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def _control_cells(game_id: int, chance_id: str) -> pl.DataFrame:
+    """Who owns which part of the floor on each playback frame of the chance:
+    every player's Voronoi cell in the attacking half
+    (`Control.attacking_half_voronoi`, the court nearer them than anyone; the
+    backcourt is empty in a half-court play), `frameIdx`, `teamId`, `cellX`, `cellY`. Computed on demand, about
+    1.4 ms a frame, so only when a coach switches the layer on."""
+    frames = (
+        data.frames(game_id)
+        .filter(pl.col("chanceId") == chance_id, pl.col("inPlay"))
+        .with_columns(gameId=pl.lit(game_id), sign=pl.lit(1))
+    )
+    return (
+        Control(frames.lazy())
+        .attacking_half_voronoi()
+        .select("frameIdx", "teamId", "cellX", "cellY")
+        .collect()
+    )
+
+
+def _pressure_lane(fig: go.Figure, frames: pl.DataFrame, chance: dict) -> None:
+    """The strongest `Matchups.pressure` on the ball handler through the play,
+    `_PRESSURE_FLOOR` to 1, in its own lane of the strip; gaps while the ball is in the air.
+    Clicking it seeks the replay, as the other lanes do."""
+    lane = (
+        frames.select("frameIdx", "ballPressure")
+        .unique("frameIdx", maintain_order=True)
+        .sort("frameIdx")
+    )
+    if lane["ballPressure"].is_null().all():
+        return
+    foot = _LANE_PRESSURE
+    fig.add_shape(
+        type="rect",
+        xref="x2",
+        yref="y2",
+        x0=0.0,
+        x1=(chance["endFrame"] - chance["startFrame"]) / _TRACKING_HZ,
+        y0=foot,
+        y1=foot + _PRESSURE_SPAN,
+        line={"width": 0},
+        fillcolor=palette.RAISED,
+        layer="below",
+    )
+    p = lane["ballPressure"].to_list()
+    fig.add_trace(
+        go.Scatter(
+            x=((lane["frameIdx"] - chance["startFrame"]) / _TRACKING_HZ).to_list(),
+            y=[
+                foot
+                + min(max((v - _PRESSURE_FLOOR) / (1 - _PRESSURE_FLOOR), 0.0), 1.0)
+                * _PRESSURE_SPAN
+                if v is not None
+                else None
+                for v in p
+            ],
+            mode="lines",
+            line={"width": 2, "color": palette.DEFENCE},
+            connectgaps=False,
+            customdata=[
+                ["pressure", f"{v:.2f}" if v is not None else "–", "", "", int(f)]
+                for v, f in zip(p, lane["frameIdx"], strict=True)
+            ],
+            hovertemplate="<b>Pressure on the ball</b> %{customdata[1]}<extra></extra>",
+            xaxis="x2",
+            yaxis="y2",
+            showlegend=False,
+        )
+    )
+
+
+def _matchups(xs: list, ys: list) -> dict:
+    """Thin lines from each defender to the attacker they guard."""
+    return {
+        "type": "scatter",
+        "mode": "lines",
+        "x": xs or [None],
+        "y": ys or [None],
+        "line": {"width": 1.2, "color": "rgba(20, 22, 26, 0.35)"},
         "hoverinfo": "skip",
         "showlegend": False,
     }
@@ -475,7 +1054,7 @@ def _cursor(seconds: float | None) -> dict:
         "type": "scatter",
         "mode": "lines",
         "x": xs,
-        "y": [0.0, 3.4] if xs else [],
+        "y": [0.0, _LANE_TOP] if xs else [],
         "xaxis": "x2",
         "yaxis": "y2",
         "line": {"width": 2, "color": palette.INK},
@@ -484,55 +1063,78 @@ def _cursor(seconds: float | None) -> dict:
     }
 
 
-def _strip(fig: go.Figure, chance: dict, events: pl.DataFrame) -> None:
-    """The strip's static marks: phase and alignment bands as shapes, events as
-    traces, all on the second axes."""
+def _strip(
+    fig: go.Figure,
+    chance: dict,
+    events: pl.DataFrame,
+    step_frames: np.ndarray,
+) -> None:
+    """Clickable timeline lanes, sharing one time axis."""
 
-    def band(y0: float, y1: float, spans, fill, label):
+    def band(y: float, spans, fill, label, kind: str) -> None:
         for span in spans or []:
-            x0 = (span["startFrame"] - chance["startFrame"]) / _TRACKING_HZ
-            x1 = (span["endFrame"] - chance["startFrame"] + 1) / _TRACKING_HZ
+            start = span["startFrame"]
+            end = span["endFrame"]
+            x0 = (start - chance["startFrame"]) / _TRACKING_HZ
+            x1 = (end - chance["startFrame"] + 1) / _TRACKING_HZ
+            text = label(span)
+            color = fill(span)
+            targets = step_frames[(step_frames >= start) & (step_frames <= end)]
+            if not len(targets) and len(step_frames):
+                nearest = int(np.searchsorted(step_frames, start))
+                targets = np.array([step_frames[min(nearest, len(step_frames) - 1)]])
+            if not len(targets):
+                targets = np.array([start])
+            xs = (targets - chance["startFrame"]) / _TRACKING_HZ
+            labels = [""] * len(targets)
+            labels[len(labels) // 2] = text
             fig.add_shape(
                 type="rect",
                 xref="x2",
                 yref="y2",
                 x0=x0,
                 x1=x1,
-                y0=y0,
-                y1=y1,
+                y0=y - 0.38,
+                y1=y + 0.38,
                 line={"width": 0},
-                fillcolor=fill(span),
+                fillcolor=color,
                 layer="below",
             )
-            fig.add_annotation(
-                xref="x2",
-                yref="y2",
-                x=(x0 + x1) / 2,
-                y=(y0 + y1) / 2,
-                text=label(span),
-                showarrow=False,
-                font={"size": 10, "color": palette.INK_SECONDARY},
-                xanchor="center",
-                yanchor="middle",
+            fig.add_trace(
+                go.Scatter(
+                    x=xs,
+                    y=[y] * len(targets),
+                    mode="lines+markers+text",
+                    text=labels,
+                    textposition="middle center",
+                    textfont={"size": 10, "color": palette.INK},
+                    line={"width": 12, "color": color},
+                    marker={"size": 9, "color": color},
+                    customdata=[[kind, text, "", "", int(frame)] for frame in targets],
+                    xaxis="x2",
+                    yaxis="y2",
+                    # hovertemplate=f"<b>{kind.title()}</b> {text}<extra>Click to seek</extra>",
+                    showlegend=False,
+                )
             )
 
     band(
-        _LANE_PHASE - 0.4,
-        _LANE_PHASE + 0.4,
+        _LANE_PHASE,
         chance.get("phases"),
         lambda p: (
             _PHASE_FILL[_PHASES.index(p["phase"])]
             if p["phase"] in _PHASES
             else _PHASE_FILL[0]
         ),
-        lambda p: p["phase"],
+        lambda p: _PHASE_NAME.get(p["phase"], p["phase"]),
+        "phase",
     )
     band(
-        _LANE_ALIGN - 0.4,
-        _LANE_ALIGN + 0.4,
+        _LANE_ALIGN,
         chance.get("alignments"),
         lambda a: _ALIGNED if a["alignment"] else _UNSTRUCTURED,
         lambda a: a["alignment"] or "unstructured",
+        "alignment",
     )
 
     kinds = (
@@ -556,6 +1158,23 @@ def _strip(fig: go.Figure, chance: dict, events: pl.DataFrame) -> None:
             i if t == "shot" else ""
             for i, t in zip(part["id"], part["type"], strict=True)
         ]
+        customdata = [
+            [
+                pretty,
+                label,
+                player,
+                shot_id,
+                frame,
+            ]
+            for pretty, label, player, shot_id, frame in zip(
+                part["pretty"],
+                part["label"].fill_null(""),
+                part["playerName"].fill_null(""),
+                shot_ids,
+                part["startFrame"],
+                strict=True,
+            )
+        ]
         fig.add_trace(
             go.Scatter(
                 x=part["seconds"],
@@ -572,14 +1191,7 @@ def _strip(fig: go.Figure, chance: dict, events: pl.DataFrame) -> None:
                     "color": color,
                     "line": {"width": 1.5, "color": palette.SURFACE},
                 },
-                customdata=np.column_stack(
-                    [
-                        part["pretty"].to_numpy(),
-                        part["label"].fill_null("").to_numpy(),
-                        part["playerName"].fill_null("").to_numpy(),
-                        shot_ids,
-                    ]
-                ),
+                customdata=customdata,
                 hovertemplate="<b>%{customdata[0]}</b> %{customdata[1]}<br>%{customdata[2]}"
                 "<extra></extra>",
                 showlegend=False,
@@ -594,63 +1206,138 @@ def _selected_shot(event) -> str | None:
         return None
     for p in points:
         custom = p.get("customdata")
-        if isinstance(custom, (list, tuple)) and len(custom) == 4 and custom[3]:
+        if isinstance(custom, (list, tuple)) and len(custom) >= 4 and custom[3]:
             return str(custom[3])
     return None
+
+
+def _seek_replay(
+    *,
+    key: str,
+    chance: dict,
+    step_frames: np.ndarray,
+    position_key: str,
+    version_key: str,
+) -> None:
+    event = st.session_state[key]
+    if shot_id := _selected_shot(event):
+        st.session_state["nonce"] = st.session_state.get("nonce", 0) + 1
+        nav.set_quietly(
+            view="shot",
+            shot=shot_id,
+            game=chance["gameId"],
+            team=chance["offTeamId"],
+            chance=None,
+        )
+        return
+
+    for point in event.selection.points:
+        custom = point.get("customdata")
+        if not isinstance(custom, (list, tuple)) or len(custom) < 5:
+            continue
+        frame = custom[4]
+        if frame is None or not len(step_frames):
+            continue
+        index = int(np.searchsorted(step_frames, int(frame), side="left"))
+        st.session_state[position_key] = min(index, len(step_frames) - 1)
+        st.session_state[version_key] = st.session_state.get(version_key, 0) + 1
+        return
 
 
 # ---------------------------------------------------------------------- panel
 
 
-def _panel(chance: dict, events: pl.DataFrame) -> None:
-    st.markdown("**Alignment**")
-    named = [a for a in (chance.get("alignments") or []) if a["alignment"]]
-    if named:
-        st.markdown(
-            " → ".join(
-                f"{a['alignment']} ({(a['endFrame'] - a['startFrame'] + 1) / _TRACKING_HZ:.1f} s)"
-                for a in named
-            )
-        )
-    elif chance.get("alignments"):
-        st.markdown("unstructured: no template fit")
-    else:
-        st.markdown("no half-court set")
-
-    st.markdown("**Actions, in order**")
+def _panel(
+    frames: pl.DataFrame, events: pl.DataFrame, chance: dict, chances: pl.DataFrame
+) -> None:
+    st.markdown(_roster(frames, chance), unsafe_allow_html=True)
     actions = events.filter(pl.col("type").is_in(_ACTIONS))
-    if actions.is_empty():
-        st.markdown("none marked")
-    for row in actions.iter_rows(named=True):
-        who = f" · {row['playerName']}" if row["playerName"] else ""
-        st.markdown(
-            f"- {row['pretty']}" + (f" {row['label']}" if row["label"] else "") + who
-        )
-
-    st.markdown("**Result**")
     outcomes = events.filter(
         pl.col("type").is_in(("shot", "turnover", "foul", "free_throw"))
     )
-    if outcomes.is_empty():
-        st.markdown("no shot, turnover or foul marked")
-    for row in outcomes.iter_rows(named=True):
-        who = f" · {row['playerName']}" if row["playerName"] else ""
-        st.markdown(
-            f"- {row['pretty']}" + (f" {row['label']}" if row["label"] else "") + who
+    st.markdown(
+        _log("Actions, in order", actions, "None marked")
+        + _log("Result", outcomes, "No shot, turnover or foul marked"),
+        unsafe_allow_html=True,
+    )
+    _similar(chance, chances)
+
+
+def _roster(frames: pl.DataFrame, chance: dict) -> str:
+    """The players on court in this play, by number: attack beside defence, in
+    their teams' colours, so a number on the court reads as a name."""
+    on_court = (
+        frames.select("jersey", "name", "attack")
+        .unique()
+        .with_columns(number=pl.col("jersey").cast(pl.Int32, strict=False))
+    )
+    columns = []
+    for attack, team_id, side in (
+        (True, chance["offTeamId"], "attack"),
+        (False, chance["defTeamId"], "defence"),
+    ):
+        rows = on_court.filter(pl.col("attack") == attack).sort("number", "jersey")
+        items = "".join(
+            f'<li><span class="roster-number">{escape(r["jersey"] or "")}</span>'
+            f'<span class="roster-name">{escape(r["name"] or "")}</span></li>'
+            for r in rows.iter_rows(named=True)
         )
+        columns.append(
+            f'<div class="roster-team roster-{side}">'
+            f'<div class="roster-title">{escape(data.team_name(team_id))}</div>'
+            f"<ol>{items}</ol></div>"
+        )
+    return f'<div class="roster">{"".join(columns)}</div>'
+
+
+#: How an event's second participant reads after the first.
+_PARTNER_ROLE = {
+    "pick": "screen by",
+    "off_ball_screen": "screen by",
+    "handoff": "to",
+    "shot": "closest defender",
+    "turnover": "stolen by",
+    "foul": "on",
+}
+
+
+def _log(title: str, rows: pl.DataFrame, empty: str) -> str:
+    """A panel section: each event's time into the play, its name, its detail,
+    and who was involved."""
+    items = []
+    for row in rows.iter_rows(named=True):
+        who = row["playerName"] or ""
+        if row["partnerName"] and row["type"] in _PARTNER_ROLE:
+            who += f" · {_PARTNER_ROLE[row['type']]} {row['partnerName']}"
+        detail = (row["label"] or "").capitalize()
+        items.append(
+            '<li class="play-log-row">'
+            f'<span class="play-log-time">{row["seconds"]:.1f} s</span>'
+            f"<div><strong>{escape(row['pretty'].capitalize())}</strong>"
+            + (
+                f'<span class="play-log-detail">{escape(detail)}</span>'
+                if detail
+                else ""
+            )
+            + (f"<small>{escape(who)}</small>" if who else "")
+            + "</div></li>"
+        )
+    body = "".join(items) or f'<li class="play-log-empty">{escape(empty)}</li>'
+    return (
+        f'<div class="play-log"><div class="play-log-title">{escape(title)}</div>'
+        f'<ol class="play-log-list">{body}</ol></div>'
+    )
 
 
 # -------------------------------------------------------------------- similar
 
 
 def _similar(chance: dict, chances: pl.DataFrame) -> None:
-    """The five nearest sets to this play's set, as links."""
+    """Open one of the five nearest plays when selected."""
     similar = data.table("similar").filter(pl.col("chanceId") == chance["chanceId"])
-    st.markdown("**Plays like this one**")
+    st.markdown("**Similar plays from the HoopVault**")
     if similar.is_empty():
-        st.caption(
-            "No half-court set long enough to compare, or no labelled frame in it."
-        )
+        st.caption("No matching plays in HoopVault.")
         return
     others = chances.select(
         otherChanceId="chanceId",
@@ -661,20 +1348,46 @@ def _similar(chance: dict, chances: pl.DataFrame) -> None:
         alignments="alignments",
     )
     rows = (
-        similar.sort("setId", "rank")
+        similar.sort("rank", "distance")
         .join(others, on="otherChanceId", how="left")
         .filter(pl.col("otherChanceId") != chance["chanceId"])
         .unique("otherChanceId", maintain_order=True)
         .head(5)
     )
+    if rows.is_empty():
+        st.caption("No other matching plays are available.")
+        return
+    labels = {}
     for row in rows.iter_rows(named=True):
         named = [a["alignment"] for a in (row["alignments"] or []) if a["alignment"]]
-        label = (
-            f"{data.team_name(row['offTeamId'])} · Q{row['period']} "
-            f"{clock(row['startGameClock'])} · {named[0] if named else 'unstructured'} · "
-            f"{row['distance']:.1f} ft apart"
+        labels[row["otherChanceId"]] = (
+            f"{row['rank']} · {data.team_name(row['offTeamId'])} · Q{row['period']} "
+            f"{clock(row['startGameClock'])} · "
+            f"{named[0] if named else 'unstructured'} · {row['distance']:.1f} ft apart"
         )
-        if st.button(label, key=f"similar-{row['otherChanceId']}"):
-            nav.go(
-                view="play", chance=row["otherChanceId"], game=row["gameId"], shot=None
-            )
+    key = f"similar-select-{chance['chanceId']}"
+    st.selectbox(
+        "Select a similar play",
+        options=list(labels),
+        format_func=lambda chance_id: labels[chance_id],
+        label_visibility="collapsed",
+        key=key,
+        on_change=_open_similar,
+        args=(
+            key,
+            {row["otherChanceId"]: row["gameId"] for row in rows.iter_rows(named=True)},
+        ),
+    )
+
+
+def _open_similar(key: str, game_by_chance: dict[str, int]) -> None:
+    """Navigate to the newly selected similar play."""
+    chance_id = st.session_state[key]
+    nav.go(
+        view="play",
+        chance=chance_id,
+        game=game_by_chance[chance_id],
+        team=None,
+        side=None,
+        shot=None,
+    )

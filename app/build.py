@@ -10,18 +10,19 @@ built once here from `acbkit`. Every number a view shows is in a column of these
 | table | one row per |
 |---|---|
 | `games` / `teams` | tracked game / team |
-| `shots` | field-goal attempt with a location, with `xfg` out of fold |
+| `shots` | field-goal attempt with a location |
+| `archetypes` | player: exp3's shooter archetype, refitted from the aggregates |
 | `teamstats` | team per game: box-score rates and rim/midrange shooting |
 | `typicals` | court zone: medians the Shot view compares against |
 | `quarters` | team per game per period: quality taken and allowed |
 | `timeline` | event, with a plain `label` |
+| `score` | made shot or free throw: the team, its points and the frame it lands |
 | `chances` | chance: clock, points, phase runs, alignment segments, actions |
 | `frames/{gameId}` | player per frame at `PLAYBACK_HZ`, oriented |
 | `release` | player per shot at the release, with motion and time to the shooter |
-| `control` | shot: `p_attack` on the disc around the shooter |
 | `similar` | set: its `SIMILAR_K` nearest sets by `set_distances` |
 
-The shot-quality fit needs scikit-learn (the `analysis` group); the library
+The archetype fit needs scikit-learn (the `analysis` group); the library
 does not import it. Tables are independent except as noted in `TABLES`, so
 `--only` rebuilds one without the rest.
 """
@@ -36,13 +37,14 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 
 from acbkit.court import COURT_ZONES
-from acbkit.features import BLOCKS, ShotFeatures, xy
+from acbkit.features import ShotFeatures
 from acbkit.load import Season, Tracked, season
-from acbkit.models.control import CONTROL_KAPPA, p_attack
+from acbkit.models.control import Control
+from acbkit.models.kinematics import K_VELOCITY
+from acbkit.models.matchups import Matchups
 from acbkit.models.playbook import (
     ACTION_TABLES,
     Playbook,
@@ -62,21 +64,15 @@ _PLAYBACK_STEP = 2
 #: Fewest shots a zone needs for its own typicals; below it, the zone takes the
 #: medians over every shot.
 MIN_ZONE_SHOTS = 20
-#: Feet around the shooter that `control` covers, on a 1 ft grid: `SPACE_RADIUS`
-#: in `acbkit.features`, the outer contest ring.
-DISC_RADIUS = 6.0
+#: exp3's shooter archetypes: players with this many season attempts (226; 176
+#: have 100+), drive rates shrunk toward the league's by this many pseudo-drives,
+#: and a tied Gaussian mixture of 4 on 4 principal components (BIC flat 4 to 5,
+#: k = 4 the more stable, bootstrap ARI 0.79 vs 0.72).
+ARCHETYPE_MIN_ATTEMPTS = 50
+ARCHETYPE_PRIOR = 10
+ARCHETYPE_K = ARCHETYPE_PCS = 4
 #: Nearest sets kept per set in `similar`.
 SIMILAR_K = 5
-#: Shot-quality mimic, as exp2: gradient boosting on every `ShotFeatures` block
-#: with SkillCorner's `shotQuality` as the target, predicted leave-one-game-out.
-XFG_PARAMS = {
-    "max_iter": 300,
-    "learning_rate": 0.05,
-    "max_leaf_nodes": 15,
-    "min_samples_leaf": 20,
-    "l2_regularization": 1.0,
-    "random_state": 0,
-}
 
 #: The columns `frames` keeps, in order.
 FRAME_COLUMNS = (
@@ -139,15 +135,6 @@ _LABELS: dict[str, tuple[tuple[str, ...], pl.Expr]] = {
         pl.when("defensive").then(pl.lit("defensive")).otherwise(pl.lit("offensive")),
     ),
 }
-_DISC = np.array(
-    [
-        (dx, dy)
-        for dx in range(-int(DISC_RADIUS), int(DISC_RADIUS) + 1)
-        for dy in range(-int(DISC_RADIUS), int(DISC_RADIUS) + 1)
-        if dx * dx + dy * dy <= DISC_RADIUS**2
-    ],
-    dtype=float,
-)
 
 
 @dataclass
@@ -227,6 +214,134 @@ class Build:
             .sort("gameId", "teamId", "playerId")
         )
 
+    # ------------------------------------------------------------- archetypes
+
+    def archetypes(self) -> pl.DataFrame:
+        """exp3's shooter archetypes, refitted: `playerId`, `archetype`,
+        `confidence`. Style shares from the 293-game aggregates (where, how and
+        how often a player shoots, drives and runs picks, no efficiency), PCA to
+        `ARCHETYPE_PCS`, a tied Gaussian mixture of `ARCHETYPE_K`, named by
+        profile. Players under `ARCHETYPE_MIN_ATTEMPTS` are `low volume`."""
+        from sklearn.decomposition import PCA
+        from sklearn.mixture import GaussianMixture
+        from sklearn.preprocessing import StandardScaler
+
+        agg = self.season.aggregates
+        canonical = self.season.players.select(player_id="playerId", pid="canonicalId")
+
+        def per_player(table: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
+            # `total` rows (traded players) would count a player twice.
+            return (
+                table.filter(pl.col("team_name") != "total")
+                .join(canonical, on="player_id", how="left")
+                .with_columns(pid=pl.coalesce("pid", "player_id"))
+                .group_by("pid")
+                .agg(pl.col(columns).sum())
+            )
+
+        zones = {
+            "rim": "zone_restricted_area",
+            "paint": "zone_paint_non_ra",
+            "mid": "zone_mid_range",
+            "corner3": "zone_corner_3",
+            "arc3": "zone_above_break_3",
+        }
+        ends = {
+            "Kickout": "end_type_kickout_count",
+            "Pullup": "end_type_pullup_count",
+            "RimFinish": "end_type_shot_near_basket_count",
+            "Dump": "end_type_interior_pass_count",
+        }
+        shots = agg.shots.with_columns(
+            distanceSum=pl.col("avg_attempts_distance") * pl.col("attempts")
+        )
+        table = (
+            per_player(
+                shots,
+                [
+                    "games_played",
+                    "attempts",
+                    "cns_attempts",
+                    "od_attempts",
+                    "contested_attempts",
+                    "distanceSum",
+                    *[z + "_attempts" for z in zones.values()],
+                ],
+            )
+            .join(
+                per_player(
+                    agg.drives, ["total_drives", "blowby_count", *ends.values()]
+                ),
+                on="pid",
+                how="left",
+            )
+            .join(
+                per_player(agg.picks, ["handler_total_picks", "screener_total_picks"]),
+                on="pid",
+                how="left",
+            )
+            .fill_null(0)
+            .filter(pl.col("attempts") >= ARCHETYPE_MIN_ATTEMPTS)
+            .sort("pid")
+        )
+
+        def shrunk(count: str) -> pl.Expr:
+            league = table[count].sum() / table["total_drives"].sum()
+            return (pl.col(count) + ARCHETYPE_PRIOR * league) / (
+                pl.col("total_drives") + ARCHETYPE_PRIOR
+            )
+
+        att = pl.col("attempts")
+        style = table.select(
+            **{f"{k}Share": pl.col(v + "_attempts") / att for k, v in zones.items()},
+            avgDistance=pl.col("distanceSum") / att,
+            cnsShare=pl.col("cns_attempts") / att,
+            odShare=pl.col("od_attempts") / att,
+            contestedShare=pl.col("contested_attempts") / att,
+            shotsPerGame=att / pl.col("games_played"),
+            drivesPerShot=pl.col("total_drives") / att,
+            handlerPicksPerShot=pl.col("handler_total_picks") / att,
+            screenerPicksPerShot=pl.col("screener_total_picks") / att,
+            blowbyRate=shrunk("blowby_count"),
+            **{f"drive{k}": shrunk(v) for k, v in ends.items()},
+        )
+        X = StandardScaler().fit_transform(style.to_numpy())
+        Z = PCA(ARCHETYPE_PCS, random_state=0).fit_transform(X)
+        gmm = GaussianMixture(
+            ARCHETYPE_K, covariance_type="tied", n_init=10, random_state=0
+        ).fit(Z)
+        probs = gmm.predict_proba(Z)
+        labels = probs.argmax(1)
+        # Names follow the profile, not the cluster number, so they survive a refit.
+        profile = (
+            style.with_columns(cluster=pl.Series(labels))
+            .group_by("cluster")
+            .agg(pl.all().mean())
+        )
+        names = {
+            profile.sort("screenerPicksPerShot")["cluster"][-1]: "rim big",
+            profile.sort("handlerPicksPerShot")["cluster"][-1]: "lead guard",
+        }
+        rest = profile.filter(~pl.col("cluster").is_in(list(names))).sort("odShare")
+        names[rest["cluster"][-1]] = "scoring wing"
+        names[rest["cluster"][0]] = "spot-up forward"
+        fitted = pl.DataFrame(
+            {
+                "pid": table["pid"],
+                "archetype": [names[c] for c in labels],
+                "confidence": probs.max(1),
+            }
+        )
+        return (
+            self.season.players.select(
+                "playerId", pid=pl.coalesce("canonicalId", "playerId")
+            )
+            .join(fitted, on="pid", how="left")
+            .with_columns(pl.col("archetype").fill_null("low volume"))
+            .select("playerId", "archetype", "confidence")
+            .sort("playerId")
+        )
+
     # ------------------------------------------------------------------ shots
 
     def shots(self) -> pl.DataFrame:
@@ -236,7 +351,9 @@ class Build:
         `offTeamId`, `defTeamId`), when (`period`, `gameClock`, `shotClock`, the
         latter read the frame before a reset as `ShotFeatures.tempo` does), the
         result (`outcome`, `points`: field-goal points, free throws left out),
-        SkillCorner's `shotQuality` and ours, `xfg`, both as P(make); and the
+        SkillCorner's `shotQuality` as P(make), how it was taken (`complexShotType`,
+        `dribblesBefore`, `releaseTime` on the ball, the last `passerId` and
+        `passerName`, `assisted` only on makes); and the
         defence at the release from tracking: `closestDist` in feet,
         `closestDefId` and `closestDefTime`, the defender quickest to the shooter
         by `time_to_reach`, and `pressureMax`, the strongest NBA pressure on the
@@ -263,6 +380,11 @@ class Build:
             three="three",
             outcome="outcome",
             shotType="shotType",
+            complexShotType="complexShotType",
+            dribblesBefore="dribblesBefore",
+            releaseTime="releaseTime",
+            assisted="assisted",
+            passerId="passerId",
             contestLevel="contestLevel",
             shotQuality=pl.col("shotQuality") / 100,
         ).with_columns(
@@ -290,6 +412,11 @@ class Build:
                 on="shooterId",
                 how="left",
             )
+            .join(
+                self.players.select(passerId="playerId", passerName="name"),
+                on="passerId",
+                how="left",
+            )
             .join(in_play, on=["gameId", "period", "startFrame"], how="left")
             .join(f.tempo.select("shotId", "shotClock"), on="shotId", how="left")
             .join(
@@ -298,12 +425,13 @@ class Build:
                 how="left",
             )
             .join(closest, on="shotId", how="left")
-            .join(self._xfg(), on="shotId", how="left")
             .sort("gameId", "period", "startFrame")
         )
 
     def teamstats(self) -> pl.DataFrame:
-        """Per-team per-game box-score ratings and rim/midrange shooting."""
+        """Per-team per-game box-score ratings and rim/midrange shooting, with
+        `rating` / `oppRating` (points per 100 possessions scored / allowed),
+        `net` and `pace` (possessions per 40 minutes)."""
         ratings = team_ratings(box_score(self.handle))
         location = pl.col("location")
         zone_shots = self.handle.field_goal_attempts.select(
@@ -352,59 +480,23 @@ class Build:
                 "midrangeFgm",
                 "midrangeFga",
                 "midrangePct",
+                "rating",
+                "oppRating",
+                "net",
+                "pace",
             )
             .sort("gameId", "teamId")
         )
-
-    def _xfg(self) -> pl.DataFrame:
-        """Our shot quality, out of fold: `shotId`, `xfg`.
-
-        exp2's mimic: gradient boosting on every `ShotFeatures` block with
-        `shotQuality` as the target, held out leave-one-game-out, so a game's
-        predictions come from a model that never saw it. Shots without a
-        `shotQuality` get none.
-        """
-        from sklearn.ensemble import HistGradientBoostingRegressor
-        from sklearn.model_selection import LeaveOneGroupOut, cross_val_predict
-
-        f = self.features
-        table = f.table(*BLOCKS)
-        quality = (
-            table.select("shotId")
-            .join(
-                f.shots.select(shotId="id", q=pl.col("shotQuality") / 100),
-                on="shotId",
-                how="left",
-            )["q"]
-            .to_numpy()
-        )
-        X, _, groups, names = xy(table)
-        known = np.isfinite(quality)
-        log.info(
-            "xfg: %d shots with shotQuality, %d features, %d games",
-            known.sum(),
-            len(names),
-            len(np.unique(groups[known])),
-        )
-        pred = np.full(len(quality), np.nan)
-        pred[known] = cross_val_predict(
-            HistGradientBoostingRegressor(**XFG_PARAMS),
-            X[known],
-            quality[known],
-            groups=groups[known],
-            cv=LeaveOneGroupOut(),
-        )
-        return pl.DataFrame({"shotId": table["shotId"], "xfg": np.clip(pred, 0.0, 1.0)})
 
     def typicals(self) -> pl.DataFrame:
         """What the Shot view compares against: medians per zone over every shot.
 
         One row per `COURT_ZONES` zone plus `all`: `shots`, `closestDefTime`,
-        `pressureMax`, `shotClock`, `shotQuality`, `xfg`. A zone with fewer than
+        `pressureMax`, `shotClock`, `shotQuality`. A zone with fewer than
         `MIN_ZONE_SHOTS` takes the `all` medians and is marked `pooled`.
         """
         shots = self.read("shots")
-        cols = ["closestDefTime", "pressureMax", "shotClock", "shotQuality", "xfg"]
+        cols = ["closestDefTime", "pressureMax", "shotClock", "shotQuality"]
         medians = [pl.col(c).median() for c in cols]
         overall = shots.select(*medians, zone=pl.lit("all"), shots=pl.len())
         zones = (
@@ -507,6 +599,35 @@ class Build:
             .join(partner, on="id", how="left")
             .with_columns(pl.col("type").cast(pl.String))
         )
+
+    def score(self) -> pl.DataFrame:
+        """Every point scored: made shots and free throws, each with its team, the
+        frame the ball arrives and the `period` and `gameClock` then, so a running
+        score is a sum up to a frame or a moment of the game. From the event
+        tables, not `timeline`, whose `offTeamId` can be null."""
+        shots = self.handle.events("shots").filter("outcome")
+        free_throws = self.handle.events("free_throws").filter("outcome")
+        return pl.concat(
+            [
+                shots.select(
+                    "gameId",
+                    "offTeamId",
+                    "endFrame",
+                    "period",
+                    gameClock="endGameClock",
+                    points=pl.when("three").then(3).otherwise(2),
+                ),
+                free_throws.select(
+                    "gameId",
+                    "offTeamId",
+                    "endFrame",
+                    "period",
+                    "gameClock",
+                    points=pl.lit(1),
+                ),
+            ],
+            how="vertical_relaxed",
+        ).sort("gameId", "endFrame")
 
     # ---------------------------------------------------------------- chances
 
@@ -629,20 +750,52 @@ class Build:
 
     def frames(self) -> None:
         """`frames/{gameId}.parquet`: every player on every `_PLAYBACK_STEP`-th
-        frame, oriented, with the ball attached, in `FRAME_COLUMNS`. Frames in
-        no possession are dropped by `orient`; the Play view never needs them.
-        Written per game, lazily, so no game's tracking is held whole."""
+        frame, oriented, with the ball attached, in `FRAME_COLUMNS`, plus two
+        model columns for the Play view, both null out of play: `ballPressure`
+        on every row, the strongest `Matchups.pressure` on the ball handler; and
+        `laneOpen` on the handler's teammates, no defender beats a pass to any
+        point of the lane (`Control.lane_interception`). Both are computed on
+        every tracking frame, so velocity and smoothing see 25 Hz, then thinned.
+        Frames in no possession are dropped by `orient`; the Play view never
+        needs them. Written per game, so no two games' tracking is held at once."""
         folder = self.out / "frames"
         folder.mkdir(exist_ok=True)
         for game_id in self.season.game_ids:
             game = self.season.game(game_id)
-            (
-                orient(game.tracking, game.signs)
+            oriented = orient(game.tracking, game.signs)
+            play = oriented.filter("inPlay").with_columns(gameId=pl.lit(game_id))
+            pressure = (
+                Matchups(play)
+                .pressure()
                 .filter(pl.col("frameIdx") % _PLAYBACK_STEP == 0)
+                .join(
+                    play.select("period", "frameIdx", "ballHandlerId").unique(),
+                    on=["period", "frameIdx"],
+                )
+                .filter(pl.col("attackerId") == pl.col("ballHandlerId"))
+                .group_by("period", "frameIdx")
+                .agg(ballPressure=pl.col("pressure").max())
+            )
+            lanes = (
+                Control(play)
+                .lane_interception()
+                .filter(pl.col("frameIdx") % _PLAYBACK_STEP == 0)
+                .select(
+                    "period",
+                    "frameIdx",
+                    playerId="receiverId",
+                    laneOpen=pl.col("laneMargin") <= 0,
+                )
+            )
+            (
+                oriented.filter(pl.col("frameIdx") % _PLAYBACK_STEP == 0)
                 .select(*FRAME_COLUMNS)
                 .with_columns(pl.col("jersey").cast(pl.String))
+                .join(pressure, on=["period", "frameIdx"], how="left")
+                .join(lanes, on=["period", "frameIdx", "playerId"], how="left")
                 .sort("period", "frameIdx", "teamId", "playerId")
-                .sink_parquet(
+                .collect()
+                .write_parquet(
                     folder / f"{game_id}.parquet", compression="zstd", statistics=True
                 )
             )
@@ -653,15 +806,39 @@ class Build:
     def release(self) -> pl.DataFrame:
         """Every player at each shot's release: `shotId`, `playerId`, `teamId`,
         `attack`, `shooter`, `x`, `y` oriented, `vx`, `vy` ending at the release,
-        and for defenders `distToShooter` and `timeToReach` by `time_to_reach`.
+        and for defenders `distToShooter` and `timeToReach` by `time_to_reach`;
+        for the shooter's teammates `laneOpen`, no defender beats a pass from the
+        shooter to any point of the lane (`Control.lane_interception`).
 
         From `ShotFeatures._players_at_release` and `_defence`, the same rows the
-        feature blocks aggregate; candidates to make public.
+        feature blocks aggregate; candidates to make public. The lanes are read
+        `K_VELOCITY` frames (0.12 s) before the release: velocity is centred, so
+        on the window's last frame it is 0.
         """
         f = self.features
         shooters = f._shooters
         defence = f._defence.select(
             "shotId", "playerId", distToShooter="dist", timeToReach="time"
+        )
+        passer = shooters.select(eventId="shotId", ballHandlerId="shooterId").lazy()
+        lanes = (
+            Control(
+                f._last(2 * K_VELOCITY)
+                .join(passer, on="eventId")
+                .with_columns(ballDefenderId=pl.lit(None, pl.Int64))
+            )
+            .lane_interception()
+            .join(
+                f._frames.lazy().select("eventId", "frameIdx", "frameOffset").unique(),
+                on=["eventId", "frameIdx"],
+            )
+            .filter(pl.col("frameOffset") == -K_VELOCITY)
+            .select(
+                shotId="eventId",
+                playerId="receiverId",
+                laneOpen=pl.col("laneMargin") <= 0,
+            )
+            .collect()
         )
         return (
             f._players_at_release.select(
@@ -669,6 +846,7 @@ class Build:
             )
             .join(shooters, on="shotId")
             .join(defence, on=["shotId", "playerId"], how="left")
+            .join(lanes, on=["shotId", "playerId"], how="left")
             .select(
                 "shotId",
                 "playerId",
@@ -681,34 +859,10 @@ class Build:
                 vy="vy",
                 distToShooter="distToShooter",
                 timeToReach="timeToReach",
+                laneOpen="laneOpen",
             )
             .sort("shotId", "attack", "playerId", descending=[False, True, False])
         )
-
-    def control(self) -> pl.DataFrame:
-        """The shaded disc of the Shot view: `shotId`, `discX`, `discY`, `pAttack`,
-        lists over the 1 ft points within `DISC_RADIUS` of the shooter, `p_attack`
-        with every player's velocity at the release. Shots whose release frame
-        has one team only, or no shooter row, are left out."""
-        rel = self.read("release").sort("shotId", "playerId")
-        rows = []
-        for (shot_id,), p in rel.group_by("shotId", maintain_order=True):
-            me = p.filter("shooter")
-            if me.is_empty() or p["attack"].all() or not p["attack"].any():
-                continue
-            sx, sy = me["x"][0], me["y"][0]
-            cells = _DISC + [sx, sy]
-            frame = {c: p[c].to_numpy() for c in ("x", "y", "vx", "vy", "teamId")}
-            frame["offTeamId"] = me["teamId"][0]
-            rows.append(
-                {
-                    "shotId": shot_id,
-                    "discX": cells[:, 0].tolist(),
-                    "discY": cells[:, 1].tolist(),
-                    "pAttack": p_attack(frame, cells, CONTROL_KAPPA).tolist(),
-                }
-            )
-        return pl.DataFrame(rows)
 
     # ---------------------------------------------------------------- similar
 
@@ -744,15 +898,16 @@ TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "games": Build.games,
     "teams": Build.teams,
     "players": Build.players_by_game,
+    "archetypes": Build.archetypes,
     "shots": Build.shots,
     "teamstats": Build.teamstats,
     "typicals": Build.typicals,
     "quarters": Build.quarters,
     "timeline": Build.timeline,
+    "score": Build.score,
     "chances": Build.chances,
     "frames": Build.frames,
     "release": Build.release,
-    "control": Build.control,
     "similar": Build.similar,
 }
 
@@ -790,11 +945,10 @@ def _report(b: Build) -> None:
     shots = b.read("shots")
     log.info(
         "shots: %d located attempts (DATA.md: 1,322); %d without a release in play; "
-        "%d without pressure (DATA.md: 102 without matchups); xfg on %d",
+        "%d without pressure (DATA.md: 102 without matchups)",
         shots.height,
         shots["inPlay"].fill_null(False).not_().sum(),
         shots["pressureMax"].null_count(),
-        shots["xfg"].is_not_null().sum(),
     )
 
 

@@ -54,11 +54,30 @@ def _floor(fig: go.Figure, xs, ys) -> None:
     )
 
 
-def _line(fig: go.Figure, xs, ys) -> None:
+def _path(xs, ys) -> str:
+    return "M " + " L ".join(f"{x:.3f},{y:.3f}" for x, y in zip(xs, ys, strict=True))
+
+
+def _line(fig: go.Figure, xs, ys, dash: str = "solid") -> None:
     fig.add_shape(
         type="path",
-        path="M " + " L ".join(f"{x:.3f},{y:.3f}" for x, y in zip(xs, ys, strict=True)),
-        line={"color": palette.COURT_LINE, "width": palette.COURT_LINE_WIDTH},
+        path=_path(xs, ys),
+        line={
+            "color": palette.COURT_LINE,
+            "width": palette.COURT_LINE_WIDTH,
+            "dash": dash,
+        },
+        layer="below",
+    )
+
+
+def _paint(fig: go.Figure, xs, ys, color: str) -> None:
+    """A painted area of the floor, under the lines."""
+    fig.add_shape(
+        type="path",
+        path=_path(xs, ys) + " Z",
+        fillcolor=color,
+        line={"width": 0},
         layer="below",
     )
 
@@ -72,33 +91,43 @@ def half_court(court: Court = FIBA) -> go.Figure:
     lane = court.paint_width / 2
     cb = court.corner_break
 
-    def path(xs, ys):
+    def path(xs, ys, dash="solid"):
         u, v = to_half(np.asarray(xs, dtype=float), np.asarray(ys, dtype=float))
-        _line(fig, u, v)
+        _line(fig, u, v, dash)
 
+    def paint(xs, ys, color):
+        u, v = to_half(np.asarray(xs, dtype=float), np.asarray(ys, dtype=float))
+        _paint(fig, u, v, color)
+
+    theta = math.atan2(court.corner_three_y, cb)
     _floor(
         fig, *to_half(np.array([base, 0.0]), np.array([-court.y_limit, court.y_limit]))
     )
+    # Paint first, lines over it, as the full court: inside the arc, the key,
+    # the half of the centre circle on this side.
+    ax, ay = _arc(hx, hy, court.three_point_radius, -theta, theta)
+    paint([base, *ax, base], [ay[0], *ay, ay[-1]], palette.COURT_ARC)
+    paint([base, ft, ft, base], [-lane, -lane, lane, lane], palette.COURT_PAINT)
+    cx, cy = _arc(0.0, 0.0, CIRCLE_RADIUS, math.pi / 2, 3 * math.pi / 2)
+    paint(cx, cy, palette.COURT_PAINT)
     # Boundary of the half: baseline, both sidelines, halfway line.
     path(
         [base, base, 0.0, 0.0, base],
         [-court.y_limit, court.y_limit, court.y_limit, -court.y_limit, -court.y_limit],
     )
-    # Key and free-throw circle.
+    # Key, and the free-throw circle: solid facing the court, dashed inside the key.
     path([base, ft, ft, base], [-lane, -lane, lane, lane])
     cx, cy = _arc(ft, hy, CIRCLE_RADIUS, -math.pi / 2, math.pi / 2)
     path(cx, cy)
     cx, cy = _arc(ft, hy, CIRCLE_RADIUS, math.pi / 2, 3 * math.pi / 2)
-    path(cx, cy)
+    path(cx, cy, dash="dash")
     # Restricted area: the arc facing the court.
     cx, cy = _arc(hx, hy, court.restricted_radius, -math.pi / 2, math.pi / 2)
     path(cx, cy)
     # Three-point line: corner lines to where they meet the arc, then the arc.
-    theta = math.atan2(court.corner_three_y, cb)
     for s in (-1, 1):
         path([base, hx + cb], [s * court.corner_three_y, s * court.corner_three_y])
-    cx, cy = _arc(hx, hy, court.three_point_radius, -theta, theta)
-    path(cx, cy)
+    path(ax, ay)
     # Hoop and backboard.
     cx, cy = _arc(hx, hy, HOOP_RADIUS, 0, 2 * math.pi, 32)
     path(cx, cy)
@@ -149,18 +178,37 @@ def full_court(court: Court = FIBA) -> go.Figure:
     theta = math.atan2(court.corner_three_y, cb)
 
     _floor(fig, np.array([-xl, xl]), np.array([-yl, yl]))
+    # Paint first, lines over it: inside each arc, each key, the centre circle.
+    for end in (-1, 1):
+        hx, base = end * abs(court.hoop_x), end * xl
+        facing = 0.0 if end < 0 else math.pi
+        ax, ay = _arc(hx, 0.0, court.three_point_radius, facing - theta, facing + theta)
+        _paint(fig, [base, *ax, base], [ay[0], *ay, ay[-1]], palette.COURT_ARC)
+        ft = end * abs(court.free_throw_line_x)
+        _paint(
+            fig, [base, ft, ft, base], [-lane, -lane, lane, lane], palette.COURT_PAINT
+        )
+    cx, cy = _arc(0.0, 0.0, CIRCLE_RADIUS, 0, 2 * math.pi)
+    _paint(fig, cx, cy, palette.COURT_PAINT)
+
     _line(fig, [-xl, xl, xl, -xl, -xl], [-yl, -yl, yl, yl, -yl])
     _line(fig, [0.0, 0.0], [-yl, yl])
-    cx, cy = _arc(0.0, 0.0, CIRCLE_RADIUS, 0, 2 * math.pi)
     _line(fig, cx, cy)
     for end in (-1, 1):  # the attacked end is -1
         hx = end * abs(court.hoop_x)
         base = end * xl
         ft = end * abs(court.free_throw_line_x)
-        _line(fig, [base, ft, ft, base], [-lane, -lane, lane, lane])
-        cx, cy = _arc(ft, 0.0, CIRCLE_RADIUS, 0, 2 * math.pi)
-        _line(fig, cx, cy)
         facing = 0.0 if end < 0 else math.pi
+        _line(fig, [base, ft, ft, base], [-lane, -lane, lane, lane])
+        # Free-throw circle: solid facing the court, dashed inside the key.
+        cx, cy = _arc(
+            ft, 0.0, CIRCLE_RADIUS, facing - math.pi / 2, facing + math.pi / 2
+        )
+        _line(fig, cx, cy)
+        cx, cy = _arc(
+            ft, 0.0, CIRCLE_RADIUS, facing + math.pi / 2, facing + 3 * math.pi / 2
+        )
+        _line(fig, cx, cy, dash="dash")
         cx, cy = _arc(
             hx, 0.0, court.restricted_radius, facing - math.pi / 2, facing + math.pi / 2
         )

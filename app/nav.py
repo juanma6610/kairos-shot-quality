@@ -64,3 +64,42 @@ def set_quietly(**changes) -> None:
             st.query_params.pop(key, None)
         else:
             st.query_params[key] = str(value)
+
+
+#: The switch's labels, by view.
+_LABELS = {"game": "Game", "shot": "Shot", "play": "Play"}
+
+
+def switcher(
+    current: str,
+    *,
+    game: int,
+    team: int | None,
+    shot: str | None,
+    chance: str | None,
+) -> None:
+    """The Shot and Play views' one way around: a Game | Shot | Play switch in
+    place of back and forward buttons. Shot and Play are the same moment seen
+    two ways, so either opens the other; Game goes back to the game. A view the
+    moment lacks (a play with no shot, a shot with no chance) is left out."""
+    views = [
+        v
+        for v in ("game", "shot", "play")
+        if v == "game" or (shot, chance)[v == "play"]
+    ]
+    picked = st.segmented_control(
+        "View",
+        views,
+        default=current,
+        format_func=_LABELS.get,
+        key=f"switch-{current}-{shot}-{chance}",
+        label_visibility="collapsed",
+    )
+    if picked is None or picked == current:
+        return
+    if picked == "game":
+        go(view="game", game=game, team=team, shot=None, chance=None)
+    elif picked == "shot":
+        go(view="shot", game=game, shot=shot, chance=None)
+    else:
+        go(view="play", game=game, chance=chance, shot=shot)

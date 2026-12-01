@@ -74,6 +74,11 @@ widgets; `app/style.py` is the stylesheet.
 
 ## Views
 
+Shot and Play are the same moment seen two ways. Both carry one
+**Game | Shot | Play** switch at the top right (`nav.switcher`) instead of back
+and forward buttons; no breadcrumb text, since the scoreboard already says the
+game and the moment.
+
 ### Game — "how did each team shoot?"
 
 - **Match picker**: previous / next through the games by date, wrapping from first
@@ -107,82 +112,100 @@ shot; ours rebuilds two thirds of it. Colour by `shotQuality` so the chart is
 complete, and show ours beside it on the Shot view, where the disagreement is the
 interesting part.
 
-### Shot — "was this a good shot, and why?"
+### Shot — "was this a good shot, and was there a better one?"
 
-- **Court**: half court at the release frame. All ten players, the shooter
-  spotlighted (others dimmed), the closest defender joined to the shooter by a line
-  labelled with their time to reach, the shaded control disc around the shooter
-  (`control.p_attack` on a local grid, as `features._control_around` does), and the
-  last two seconds of the shooter's and closest defender's paths as faint trails.
-- **Numbers**, each with its reference:
-  1. **Shot quality**: ours against SkillCorner's, with the result and points
-     ("41% ours · 44% SkillCorner · made, 3 pts").
-  2. **Closest defender**: seconds to reach the shooter, from
-     `Matchups.reach_times` at the release, against the typical for shots from this
-     zone ("0.4 s away · typical 0.7 s").
-  3. **Pressure on the shooter**: `pressureMax` from `Matchups.pressure`, against the
-     zone's typical ("0.62 · typical 0.48").
-  4. **Shot clock at the release**, read the frame before as `ShotFeatures.tempo`
-     does, against the typical ("3 s left · typical 11 s").
+The Play view shows what the offence ran; this view judges the shot it ended in,
+which the Play view never does.
+
+- **Four tiles upfront**, each number shown once: SkillCorner's shot quality
+  (with what the shot was), expected points, the shooter's archetype (exp3's,
+  refitted in the build from the season aggregates), and the result.
+- **Court**: half court at the release, drawn as the Play view's court: the
+  same painted floor (shared with the Game view's shot charts), its scoreboard
+  above the baseline (score before the shot, quarter and clock, shot clock),
+  its player discs with the shooter ringed in the ball's colour, the closest
+  defender joined to the shooter, an arrow on every player moving faster than
+  1 m/s to where they would be a second later (its length in feet reads as
+  ft/s; speed on hover), and on each teammate the expected points of a typical
+  shot from their spot. Better looks ringed; open passing lanes as faint
+  funnels from the shooter, 3 ft either side at the receiver (none drawn
+  for a closed lane, `Control.lane_interception` 0.12 s before the release).
+  Team logos on the scoreboard. The control disc is gone: it confused more
+  than it showed.
+- **Against similar shots**: same zone and `complexShotType` when there are 20
+  rated, else the same zone. A dot strip of their qualities with the typical
+  marked and this shot as the big dot, then its rank and gap. Under it what was
+  seen at the release: defender distance and pressure (`pressureMax`, NBA
+  Defensive Pressure Score) against usual, and SkillCorner's contest level (green/red, as evidence, not cause: the defender's distance and
+  the gap agree in sign on 69% of shots), then dribbles, seconds on the ball
+  and the last passer (neutral; `assisted` ships only on makes, so it is
+  "· assist" on a pass, never "unassisted").
+- **Better shot?**: yes or no, then the best four teammates by
+  expected points, tagged lane cut, open or covered. The lane comes first: it
+  is *cut* when a defender beats the pass to some point of it (`laneOpen`, as
+  the dotted lines on the court). A look is *open* when, after a pass at
+  `PASS_SPEED`, their nearest defender would need longer to arrive
+  (`time_to_reach`, as `closestDefTime`) than on 75% of shots taken from that
+  zone, and *better* when also its lane is not cut and it is worth 0.1
+  expected points more than the shot taken. 12.0% of shots have one (14.8%
+  before lanes counted). On positions alone (no pass flight), 54% did:
+  off-ball players look open before the ball moves.
 - **Degrade, never crash**: 102 shots have no decoded matchups at the release,
-  mostly transition. Numbers 2 and 3 then read "not in play" and the line and disc
-  are left off.
+  mostly transition. The contest bars then read "not in play".
 - **Link** → Play view on the shot's possession.
-
-Typicals are medians over all ten games per `COURT_ZONES` zone, pooled over all
-shots for a zone under 20 shots. Shot type is not a split: ten games are too few.
 
 ### Play — "what did the offence run, and what did the defence do?"
 
 The unit is SkillCorner's chance, the play a coach means: a possession survives an
 offensive rebound and can hold two plays; a chance ends at the shot or turnover.
 
+- **Title**: attacking and defending teams' logos and names flank a concise
+  shot type and outcome; quarter and clock stay in the replay itself.
 - **Court**: full court, the chance as a Plotly animation at 12.5 Hz (every
   second frame): ten players, the ball, one-second trails, the ball handler ringed
   in the ball's colour, dotted lines from each defender to the attacker they guard
   (`guardingId`). While an event happens, its participants (the timeline's
   `playerId` and `partnerId`: screener, receiver, closest defender) are ringed in
-  white and its name joins the clock line. One button plays and pauses; the
-  slider scrubs; all client side.
-- **Strip** under the court, in the same figure, in seconds of the play: markers
-  for each event from `Tracked.timeline` (pick, handoff, drive, pass, shot, foul,
-  rebound), a band for the phase (`Playbook.phases`: transition, advance, set, late,
-  finish) and a band for the alignment segments (`Playbook.alignments`). A cursor on
-  the strip moves with the replay and the play, pause and slider controls sit on the
-  strip's own axis, so at any moment the phase, the event and the alignment are
-  read together. Hovering a marker names the event; the shot marker opens its Shot
-  view.
-- **Panel**: labels, not numbers. The alignment the set settled into, the actions in
-  order (`action_sequences`), and for each pick the handler's coverage
-  (`bhrDefType`). Nothing on the panel depends on where the scrub is, so a scrub
-  never leaves the browser.
-- **Plays like this one**: the five nearest sets by `playbook.nearest`, each a
-  link to its own Play view. The one feature here that Nexus does not have and
-  coaches ask for first.
+  white and its name joins the clock line.
+- **Layers**: two chips above the court, both off at first so the replay opens
+  uncluttered. *Passing lanes*: each open lane from the ball handler as a funnel,
+  as on the Shot view (`Control.lane_interception`, from the build). *Court
+  control*: each team's Voronoi cells in the attacking half
+  (`Control.attacking_half_voronoi`), computed only when switched on, ~1.4 ms
+  a frame. Off, their traces stay in every frame but empty, so the animation's
+  trace count never changes.
+- **Timeline**: aligned lanes under the court—pressure, events, phase, and
+  alignment—with the pressure lane the strongest `Matchups.pressure` on the ball
+  handler (0.4 at its foot, 1 at its top; gaps with the ball in the air) and each phase and alignment shown across its duration. Click an
+  event or segment to seek to it; drag the full-width time slider just below the
+  lanes to scrub. One Play/Pause toggle sits above the lanes. Clicking a
+  shot event opens its Shot view.
+- **Panel**: actions in order (`action_sequences`), result, and a ranked dropdown
+  of the five nearest plays. Selecting one opens it in the Play view. Nothing on
+  the panel depends on where the scrub is, so a scrub never leaves the browser.
+
+The Game view ends with one SkillCornerViz radar per team: mean shot quality by
+shot type, with each axis percentile-ranked against the tracked team-game
+profiles. Sample counts accompany the plot; the tracked sample is small.
 
 ## Data
 
-The app never touches the tracking parquet. `app/build.py` writes everything it
-reads to `cache/app/`, once, from `acbkit`:
+The app never touches the tracking parquet. `app/build.py` writes its query tables
+to `cache/app/`, from `acbkit`:
 
 | file | one row per | columns |
 |---|---|---|
 | `games.parquet`, `teams.parquet` | game, team | `games.parquet` from the cache; `teamId`, `name` |
 | `players.parquet` | player per game | the rosters: `gameId`, `teamId`, `playerId`, `jersey`, `name` |
-| `shots.parquet` | field-goal attempt with a location | `shotId`, `gameId`, `period`, `startFrame`, `gameClock`, `possessionId`, `chanceId`, `offTeamId`, `defTeamId`, `shooterId`, `shooterName`, `x`, `y`, `zone`, `three`, `outcome`, `points`, `shotType`, `contestLevel`, `shotQuality`, `xfg`, `shotClock`, `inPlay`, `closestDist`, `closestDefId`, `closestDefTime`, `pressureMax` |
-| `typicals.parquet` | zone, plus `all` | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `shotQuality`, `xfg`, `pooled` |
+| `shots.parquet` | field-goal attempt with a location | `shotId`, `gameId`, `period`, `startFrame`, `gameClock`, `possessionId`, `chanceId`, `offTeamId`, `defTeamId`, `shooterId`, `shooterName`, `x`, `y`, `zone`, `three`, `outcome`, `points`, `shotType`, `contestLevel`, `shotQuality`, `shotClock`, `inPlay`, `closestDist`, `closestDefId`, `closestDefTime`, `pressureMax` |
+| `typicals.parquet` | zone, plus `all` | `zone`, `shots`, `closestDefTime`, `pressureMax`, `shotClock`, `shotQuality`, `pooled` |
 | `quarters.parquet` | team per game per period | `taken`, `takenShots`, `allowed`, `allowedShots`, `typical` |
 | `timeline.parquet` | event | `Tracked.timeline` plus `playerName` and `label` (pick: location and coverage; drive: end type; pass: complete; shot: result) |
 | `chances.parquet` | chance, the play a coach means: a possession survives an offensive rebound, a chance does not | keys, `offTeamId`, `defTeamId`, `startFrame`, `endFrame`, `startGameClock`, `endGameClock`, `points`, `phases` (list of `(startFrame, endFrame, phase)`), `alignments` (list of `(setId, startFrame, endFrame, alignment)`), `actions` (list of `(setId, frameIdx, action)`) |
-| `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented |
-| `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach` |
-| `control.parquet` | shot | `discX`, `discY`, `pAttack`: `p_attack` on the 1 ft points within 6 ft of the shooter |
+| `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented; `ballPressure`, `laneOpen` (computed at 25 Hz, then thinned) |
+| `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach`; for teammates `laneOpen` |
+| `archetypes.parquet` | player | `playerId`, `archetype`, `confidence`: exp3's shooter archetypes, refitted |
 | `similar.parquet` | set per neighbour | `setId`, `chanceId`, `rank`, `otherId`, `otherChanceId`, `distance`, the five nearest by `set_distances` |
-
-**xFG is out of fold.** `xfg` is the exp2 gradient-boosting mimic of `shotQuality`
-on every `ShotFeatures` block, predicted leave-one-game-out, so a game's numbers
-never come from a model that saw that game. The fit lives in `app/build.py`, which
-imports scikit-learn; the library does not.
 
 **Build cost** is dominated by `ShotFeatures` over ten games and the Playbook
 decode, the same work exp2 already does. Minutes, once.

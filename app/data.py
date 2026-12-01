@@ -32,8 +32,9 @@ def missing() -> list[str]:
         "typicals",
         "quarters",
         "release",
-        "control",
+        "archetypes",
         "timeline",
+        "score",
         "chances",
         "similar",
     )
@@ -45,7 +46,8 @@ def missing() -> list[str]:
 _REQUIRED = {
     "chances": ("chanceId", "defTeamId", "startGameClock", "points"),
     "similar": ("chanceId", "otherChanceId"),
-    "shots": ("xfg", "closestDefTime", "chanceId"),
+    "release": ("laneOpen",),
+    "shots": ("closestDefTime", "chanceId", "complexShotType", "passerName"),
     "teamstats": (
         "fgm",
         "fga",
@@ -63,10 +65,15 @@ _REQUIRED = {
         "midrangeFgm",
         "midrangeFga",
         "midrangePct",
+        "rating",
+        "oppRating",
+        "net",
+        "pace",
     ),
     "players": ("jersey",),
     "timeline": ("partnerId",),
-    "frames": ("guardingId",),
+    "frames": ("guardingId", "ballPressure", "laneOpen"),
+    "score": ("period", "gameClock"),
 }
 
 
@@ -103,12 +110,3 @@ def team_name(team_id: int) -> str:
     teams = table("teams")
     hit = teams.filter(pl.col("teamId") == team_id)
     return hit["name"][0] if hit.height else str(team_id)
-
-
-def game_label(row: dict) -> str:
-    """`Home 81–76 Away · 2025-10-11` for a `games` row."""
-    date = str(row.get("dateTime", ""))[:10]
-    return (
-        f"{row['homeTeamName']} {row['homeScore']}–{row['awayScore']} "
-        f"{row['awayTeamName']} · {date}"
-    )

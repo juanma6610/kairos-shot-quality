@@ -13,9 +13,11 @@ from acbkit.validate import check_cache, check_source
 from tests.conftest import GAME_IDS
 
 #: An LFS pointer, as a clone without `git lfs pull` leaves in place of a file.
-STUB = ("version https://git-lfs.github.com/spec/v1\n"
-        "oid sha256:" + "ab" * 32 + "\n"
-        "size 1234\n")
+STUB = (
+    "version https://git-lfs.github.com/spec/v1\n"
+    "oid sha256:" + "ab" * 32 + "\n"
+    "size 1234\n"
+)
 
 
 @pytest.fixture
@@ -37,7 +39,7 @@ def test_an_lfs_stub_is_named_with_the_fix(src):
     assert not report.ok
     assert str(GAME_IDS[0]) in str(report) and "acbkit.fetch --force" in str(report)
     assert _pointer(src.tracking(GAME_IDS[0])) == ("ab" * 32, 1234)
-    assert _pointer(src.tracking(GAME_IDS[1])) is None      # the real file is no stub
+    assert _pointer(src.tracking(GAME_IDS[1])) is None  # the real file is no stub
 
 
 def test_missing_files_are_named(src):

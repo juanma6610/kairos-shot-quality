@@ -81,9 +81,11 @@ def test_the_backcourt_after_the_defence_is_set_is_advance():
 
 def test_each_possession_runs_its_own_race():
     got = phases(
-        {"ball": 10.0, "back": 5}, {"ball": -20.0, "back": 4, "possession": "p2"}
+        {"ball": 10.0, "back": 5},
+        {"ball": 10.0, "back": 4, "possession": "p2"},
+        {"ball": -20.0, "back": 4, "possession": "p2"},
     )
-    assert got == ["advance", "transition"]
+    assert got == ["advance", "transition", "transition"]
 
 
 def test_five_back_is_a_set_and_late_under_the_late_clock():
@@ -109,6 +111,73 @@ def test_a_frame_between_chances_is_never_finish():
         {"ball": -20.0, "back": 5, "chance": None},
     )
     assert got == ["set", "set"]
+
+
+def transitions(*plays: dict) -> list[dict]:
+    return Playbook(frames(*plays)).transitions().collect().to_dicts()
+
+
+def test_a_won_race_times_both_sides_and_counts_the_rush():
+    """Ball over on the third frame, defence set on the fourth. As the ball
+    crosses at x = -20, all five attackers are within a foot of level or ahead
+    (the handler and the one at -20 level); of the four defenders back, at -28,
+    -23, -18 and -33, three are ahead of the ball: a 5-on-3."""
+    (row,) = transitions(
+        {"ball": 30.0, "back": 0},
+        {"ball": 10.0, "back": 2},
+        {"ball": -20.0, "back": 4},
+        {"ball": -20.0, "back": 5},
+    )
+    assert row["toFrontcourt"] == pytest.approx(2 / 25)
+    assert row["defenceSet"] == pytest.approx(3 / 25)
+    assert row["raceWon"] is True
+    assert (row["attackersAhead"], row["defendersAhead"]) == (5, 3)
+    assert row["advantage"] == 2
+
+
+def test_a_lost_race_is_not_won_and_a_ball_never_over_has_no_count():
+    lost, never = transitions(
+        {"ball": 30.0, "back": 0},
+        {"ball": 10.0, "back": 5},
+        {"ball": -20.0, "back": 5},
+        {"ball": 10.0, "back": 3, "possession": "p2"},
+    )
+    assert lost["raceWon"] is False
+    assert lost["defenceSet"] == pytest.approx(1 / 25)
+    assert never["possessionId"] == "p2"
+    assert never["toFrontcourt"] is None and never["advantage"] is None
+    assert never["raceWon"] is False
+
+
+def test_a_ball_already_over_runs_no_race():
+    """A possession that starts with the ball in the frontcourt and the defence
+    not yet back is not a transition: there was no race to win."""
+    plays = ({"ball": -5.0, "back": 3}, {"ball": -10.0, "back": 5})
+    (row,) = transitions(*plays)
+    assert row["toFrontcourt"] == 0 and row["raceWon"] is False
+    assert phases(*plays)[0] != "transition"
+
+
+def test_transitions_count_seconds_of_play_not_frames():
+    """A stopped clock does not count: the dead frame is skipped."""
+    lazy = frames(
+        {"ball": 30.0, "back": 0}, {"ball": 20.0, "back": 0}, {"ball": -5.0, "back": 0}
+    ).with_columns(inPlay=pl.col("frameIdx") != 1)
+    (row,) = Playbook(lazy).transitions().collect().to_dicts()
+    assert row["toFrontcourt"] == pytest.approx(1 / 25)
+    assert row["defenceSet"] is None and row["raceWon"] is True
+
+
+def test_transitions_agree_with_phases():
+    plays = (
+        {"ball": 30.0, "back": 0},
+        {"ball": -20.0, "back": 4},
+        {"ball": 10.0, "back": 5, "possession": "p2"},
+        {"ball": -20.0, "back": 5, "possession": "p2"},
+    )
+    got = phases(*plays)
+    won = [r["raceWon"] for r in transitions(*plays)]
+    assert won == [got[0] == "transition", got[2] == "transition"] == [True, False]
 
 
 def test_phases_are_an_enum_with_one_row_per_frame():

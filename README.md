@@ -1,5 +1,11 @@
-## Vision of the project??
-acbkit is a library inspired by the various open-source resources football analytics has (Kloppy, floodlight, socceraction, DataBallPy) to turn tracking and event data into valuable insights.
+# kairos
+
+> **kai·ros** (/ˈkaɪrɔːs/, *noun*) - the critical moment for action
+
+## Basketball data processing and analytics
+
+**Kairos** is an open-source basketball analytics project inspired by the various open-source resources football analytics has ([Kloppy](https://github.com/PySport/kloppy), [floodlight](https://github.com/floodlight-sports/floodlight), [socceraction](https://github.com/ML-KULeuven/socceraction), [DataBallPy](https://github.com/Alek050/DataBallPy)). Its library, `kairoskit`, turns tracking and event data into valuable insights.
+
 
 The goal of the library is to be a provider-agnostic tool to preprocess, clean, standardize tracking and event data for basketball and provide modelling tools and stats to analyze and extract actionable decisions.
 
@@ -19,19 +25,7 @@ EPV:
 
 
 
-acbkit turns SkillCorners bball open data into tidy quryable tables, to be able to analyze it efficiently
 
-**Units:** all outputs are in feet (ft, ft/s, ft/s², ft²), as SkillCorner delivers
-the data, with time in seconds.
-
-## Issues 
-The ball is never detected. isDetected is 0.0 on every ball frame in every game checked. The ball's position is always extrapolated, never a direct observation — which matters if you were planning to use release height, since that number is entirely model output. Ball z runs −5.4 to 19 ft; the docs mention slight negatives from calibration noise, but five feet below the floor is more than slight.
-
-predError goes negative — 1.5% of ball frames, 1.9% of player frames, down to −5.09 ft. An error radius can't be negative. Filter or clip before using it as an uncertainty weight.
-
-## Future possible work
-
-- Multithreaded I/O & Parsing and parallelization
 
 ## Built on
 

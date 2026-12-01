@@ -118,14 +118,21 @@ class ShotFeatures:
     """Features for every box-score field-goal attempt with a location.
 
     Pass `season.tracked` for every tracked game, or a `Game` for one.
+    `attempts`, rows of the handle's `shots`, describes those instead: every
+    attempt, say, fouled misses included (they are not box-score attempts).
     """
 
     handle: Tracked = field(repr=False)
+    attempts: pl.DataFrame | None = field(default=None, repr=False, compare=False)
 
     @cached_property
     def shots(self) -> pl.DataFrame:
-        """Field goal attempts with a tracked location"""
-        return self.handle.field_goal_attempts.filter(pl.col("location").is_not_null())
+        """The attempts described: `attempts`, else the field goal attempts, with
+        a tracked location."""
+        shots = (
+            self.handle.field_goal_attempts if self.attempts is None else self.attempts
+        )
+        return shots.filter(pl.col("location").is_not_null())
 
     @cached_property
     def _shooters(self) -> pl.DataFrame:

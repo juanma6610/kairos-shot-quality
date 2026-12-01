@@ -142,8 +142,6 @@ def test_orient_refuses_frames_with_no_attacking_team(game):
         orient(game.tracking.drop("offTeamId"), game.signs)
 
 
-
-
 # ----------------------------------------------------------------- the ball
 
 
@@ -410,9 +408,3 @@ def test_fill_before_filter_recovers_more_than_after(game):
     slice_then_fill = fill_attacking_team(game.tracking.filter(gap)).collect()
     assert fill_then_slice["offTeamId"].null_count() == 0
     assert slice_then_fill["offTeamId"].null_count() == slice_then_fill.height
-
-
-
-
-
-

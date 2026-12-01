@@ -44,7 +44,7 @@ def missing() -> list[str]:
 #: Columns a view reads that an older `app/build.py` did not write: a table on
 #: disk without them was built before the view and needs `--force`.
 _REQUIRED = {
-    "chances": ("chanceId", "defTeamId", "startGameClock", "points"),
+    "chances": ("chanceId", "defTeamId", "startGameClock", "points", "raceWon"),
     "similar": ("chanceId", "otherChanceId"),
     "release": ("laneOpen",),
     "shots": ("closestDefTime", "chanceId", "complexShotType", "passerName"),

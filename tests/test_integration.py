@@ -494,7 +494,7 @@ def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
 @pytest.mark.dataset
 def test_phases_against_the_shipped_transition(real_cache):
     """A chance with any `transition` frame agrees with SkillCorner's flag on
-    85.7% of 2,016 chances; 8.3% of frames are transition."""
+    85.6% of 2,016 chances; 8.1% of frames are transition."""
     from acbkit.load import Season
     from acbkit.models.playbook import Playbook
     from acbkit.window import orient
@@ -507,7 +507,7 @@ def test_phases_against_the_shipped_transition(real_cache):
         ]
     )
     assert p.height == 590_041
-    assert (p["phase"] == "transition").mean() == pytest.approx(0.083, abs=0.001)
+    assert (p["phase"] == "transition").mean() == pytest.approx(0.081, abs=0.001)
     shipped = s.tracked.events("chances").select(chanceId="id", shipped="transition")
     r = (
         p.drop_nulls("chanceId")
@@ -516,7 +516,36 @@ def test_phases_against_the_shipped_transition(real_cache):
         .join(shipped, on="chanceId")
     )
     assert r.height == 2016
-    assert (r["ours"] == r["shipped"]).mean() == pytest.approx(0.857, abs=0.001)
+    assert (r["ours"] == r["shipped"]).mean() == pytest.approx(0.856, abs=0.001)
+
+
+@pytest.mark.dataset
+def test_transitions_over_the_ten_games(real_cache):
+    """1,555 possessions, 425 (27.3%) open by winning the race from the backcourt,
+    over half court in a median 3.4 s; 78 of those are odd-man rushes. `raceWon` is the possession's
+    first phase being `transition`, except where it opens on the last chance's
+    rebound (`finish` wins)."""
+    from acbkit.load import Season
+    from acbkit.models.playbook import Playbook
+    from acbkit.window import orient
+
+    s = Season(real_cache)
+    plays = [Playbook(orient(s.game(g).tracking, s.game(g).signs)) for g in s.game_ids]
+    t = pl.concat([p.transitions().collect() for p in plays])
+    assert t.height == 1555
+    won = t.filter("raceWon")
+    assert won.height == 425
+    assert won["toFrontcourt"].median() == pytest.approx(3.36)
+    assert (won["advantage"] >= 1).sum() == 78
+    first = (
+        pl.concat([p.phases().collect() for p in plays])
+        .sort("gameId", "period", "frameIdx")
+        .group_by("possessionId", maintain_order=True)
+        .agg(pl.col("phase").first())
+        .join(t, on="possessionId")
+        .filter(pl.col("phase") != "finish")
+    )
+    assert (first["raceWon"] == (first["phase"] == "transition")).all()
 
 
 @pytest.mark.dataset
@@ -827,14 +856,29 @@ def test_shot_sequences_agree_with_the_shot_features_at_the_release(shot_feature
 
     from acbkit.sequences import to_sequences
 
-    seq = to_sequences(shot_features.handle, shot_features.shots, actor="shooterId", before=2.0)
+    seq = to_sequences(
+        shot_features.handle, shot_features.shots, actor="shooterId", before=2.0
+    )
     assert seq.event_ids.tolist() == shot_features.shots["id"].to_list()
     assert seq.mask[:, -1].all()
-    shooter = (shot_features._defence.group_by("shotId").agg(pl.col("svx", "svy", "sx", "sy").first())
-               .join(pl.DataFrame({"shotId": seq.event_ids, "i": np.arange(len(seq.event_ids))}), on="shotId")
-               .sort("i"))
+    shooter = (
+        shot_features._defence.group_by("shotId")
+        .agg(pl.col("svx", "svy", "sx", "sy").first())
+        .join(
+            pl.DataFrame({"shotId": seq.event_ids, "i": np.arange(len(seq.event_ids))}),
+            on="shotId",
+        )
+        .sort("i")
+    )
     assert shooter.height == len(seq.event_ids)
-    np.testing.assert_allclose(seq.X[:, -1, 0, :2], shooter.select("sx", "sy").to_numpy(), atol=1e-4)
-    moving = shooter["svx"].to_numpy() != 0          # ShotFeatures fills a missing velocity with 0
-    np.testing.assert_allclose(seq.X[moving, -1, 0, 3:5], shooter.filter(moving).select("svx", "svy").to_numpy(),
-                               atol=1e-4)
+    np.testing.assert_allclose(
+        seq.X[:, -1, 0, :2], shooter.select("sx", "sy").to_numpy(), atol=1e-4
+    )
+    moving = (
+        shooter["svx"].to_numpy() != 0
+    )  # ShotFeatures fills a missing velocity with 0
+    np.testing.assert_allclose(
+        seq.X[moving, -1, 0, 3:5],
+        shooter.filter(moving).select("svx", "svy").to_numpy(),
+        atol=1e-4,
+    )

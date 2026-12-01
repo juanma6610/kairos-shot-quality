@@ -38,7 +38,9 @@ def test_distance_to_hoop_is_euclidean_from_the_courts_own_hoop():
     assert distance(0.0, 0.0, 3.0, 4.0) == 5.0
     assert distance_to_hoop(FIBA.hoop_x, FIBA.hoop_y) == pytest.approx(0.0)
     assert distance_to_hoop(0.0, 0.0) == pytest.approx(abs(FIBA.hoop_x))
-    assert distance_to_hoop(FIBA.hoop_x, 20.0) == pytest.approx(20.0)  # y counts, not x alone
+    assert distance_to_hoop(FIBA.hoop_x, 20.0) == pytest.approx(
+        20.0
+    )  # y counts, not x alone
     # The `court` argument is used, not shadowed by the FIBA default.
     assert distance_to_hoop(OTHER.hoop_x, OTHER.hoop_y, OTHER) == pytest.approx(0.0)
     assert distance_to_hoop(0.0, 0.0, OTHER) == pytest.approx(10.0)

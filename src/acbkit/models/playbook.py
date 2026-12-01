@@ -50,6 +50,7 @@ __all__ = [
     "DTW_BAND",
     "FIT_SIGMA",
     "LATE_CLOCK",
+    "LEVEL_WITH_BALL",
     "LOOSE_FIT",
     "MIN_SIGNATURE_SECONDS",
     "OFF_PRIMARY_COST",
@@ -70,6 +71,9 @@ __all__ = [
 PHASES = ("transition", "advance", "set", "late", "finish")
 #: Shot clock, in seconds, under which a set becomes late clock. Convention.
 LATE_CLOCK = 7.0
+#: Feet behind the ball an attacker may be and still count as ahead of it in
+#: `transitions`, so the handler counts. Convention.
+LEVEL_WITH_BALL = 1.0
 
 #: Each alignment as five of `court.spots`; `L` is positive y. The mirror image
 #: (y flipped) is tried too, so `4-out 1-in` covers both sides.
@@ -214,25 +218,24 @@ class Playbook(Model):
         frontcourt against the defence getting all five into their half.
 
         `transition`, every frame before the defence is first set, when the ball
-        wins the race — from the rebound or steal, in the backcourt.
+        starts in the backcourt and wins the race — from the rebound or steal.
         `advance`, the ball in the backcourt otherwise;
         `set`, the ball in the frontcourt after the defence is set;
         `late`, a set with the shot clock under `LATE_CLOCK`;
         `finish`, from the chance's first `shot` frame to its end
         the rebound or the inbound after a make, not part of the set.
-        Join `chances` on `chanceId` for how it ended.
+        Join `chances` on `chanceId` for how it ended; `transitions` times the race.
         """
         keys, group = self._frame_keys(), self._group_keys()
         possession, chance = [*group, "possessionId"], [*group, "chanceId"]
-        bx, _ = ball(keys)
-        defender = ~IS_ATTACK
         defence_set = (
             pl.col("frameIdx").filter(pl.col("back") == PER_SIDE).min().over(possession)
         )
         racing = pl.col("frameIdx") < defence_set.fill_null(
             pl.col("frameIdx").max() + 1
         )
-        ball_won = (racing & (pl.col("bx") <= 0)).any().over(possession)
+        starts_back = (pl.col("bx").sort_by("frameIdx").first() > 0).over(possession)
+        ball_won = starts_back & (racing & (pl.col("bx") <= 0)).any().over(possession)
         first_shot = (
             pl.col("frameIdx").filter(pl.col("ballState") == "shot").min().over(chance)
         )
@@ -251,6 +254,80 @@ class Playbook(Model):
             .cast(pl.Enum(PHASES))
         )
         return (
+            self._race()
+            .with_columns(phase=phase)
+            .select(*keys, "offTeamId", "possessionId", "chanceId", "phase")
+            .sort(keys)
+        )
+
+    def transitions(self) -> pl.LazyFrame:
+        """The race that opens each possession, one row per possession.
+
+        `gameId`, `period`, `possessionId`, `offTeamId`, `startFrame` (its first
+        in-play frame), then, in seconds of play from it (in-play frames only):
+        `toFrontcourt`, until the ball (handler, else extrapolated) first crosses
+        half court, x = 0; `defenceSet`, until all five defenders are first in
+        their half; each null if it never happens. `raceWon`, the ball starts in
+        the backcourt and crosses first: the possession opens with `phases`'
+        `transition`. A ball already over (`toFrontcourt` 0) runs no race.
+
+        As the ball crosses, `attackersAhead` and `defendersAhead` count the
+        players closer to the hoop than the ball — an attacker within
+        `LEVEL_WITH_BALL` feet of level counts, so the handler does — and
+        `advantage` is attackers minus defenders: +1 or more is an odd-man rush
+        (3-on-2 is `attackersAhead` 3, `defendersAhead` 2). Null if the ball
+        never crosses. Frames with no `possessionId` are left out.
+        """
+        group = self._group_keys()
+        possession = [*group, "possessionId"]
+        step = pl.int_range(pl.len()).over(possession)
+        crossed, set_ = pl.col("bx") <= 0, pl.col("back") == PER_SIDE
+        return (
+            self._race()
+            .filter(pl.col("possessionId").is_not_null())
+            .sort(*group, "frameIdx")
+            .with_columns(step=step)
+            .group_by(possession)
+            .agg(
+                pl.col("offTeamId").first(),
+                startFrame=pl.col("frameIdx").min(),
+                toFrontcourt=pl.col("step").filter(crossed).first() / FPS,
+                defenceSet=pl.col("step").filter(set_).first() / FPS,
+                attackersAhead=pl.col("attackersAhead").filter(crossed).first(),
+                defendersAhead=pl.col("defendersAhead").filter(crossed).first(),
+            )
+            .with_columns(
+                raceWon=(pl.col("toFrontcourt") > 0).fill_null(False)
+                & (
+                    pl.col("defenceSet").is_null()
+                    | (pl.col("toFrontcourt") < pl.col("defenceSet"))
+                ),
+                advantage=pl.col("attackersAhead").cast(pl.Int8)
+                - pl.col("defendersAhead").cast(pl.Int8),
+            )
+            .select(
+                *possession,
+                "offTeamId",
+                "startFrame",
+                "toFrontcourt",
+                "defenceSet",
+                "raceWon",
+                "attackersAhead",
+                "defendersAhead",
+                "advantage",
+            )
+            .sort(*group, "startFrame")
+        )
+
+    def _race(self) -> pl.LazyFrame:
+        """One row per in-play frame with a team in possession: what `phases` and
+        `transitions` read the race from. The ball's x as `bx`; `back`, defenders
+        in their half; `attackersAhead` / `defendersAhead`, players closer to the
+        hoop than the ball (attackers within `LEVEL_WITH_BALL` of level count)."""
+        keys = self._frame_keys()
+        bx, _ = ball(keys)
+        x, defender = pl.col("x"), ~IS_ATTACK
+        return (
             self.frames.filter("inPlay", pl.col("offTeamId").is_not_null())
             .with_columns(bx=bx)
             .group_by(keys)
@@ -263,11 +340,10 @@ class Playbook(Model):
                     "ballState",
                     "bx",
                 ).first(),
-                back=(defender & (pl.col("x") < 0)).sum(),
+                back=(defender & (x < 0)).sum(),
+                attackersAhead=(IS_ATTACK & (x < pl.col("bx") + LEVEL_WITH_BALL)).sum(),
+                defendersAhead=(defender & (x < pl.col("bx"))).sum(),
             )
-            .with_columns(phase=phase)
-            .select(*keys, "offTeamId", "possessionId", "chanceId", "phase")
-            .sort(keys)
         )
 
     def sets(self) -> pl.LazyFrame:

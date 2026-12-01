@@ -645,7 +645,10 @@ class Build:
         `Playbook.alignments` in its sets as `(setId, startFrame, endFrame,
         alignment)`, null alignment while unstructured; `actions`,
         `action_sequences` as `(setId, frameIdx, action)`. A list is null where
-        the chance has nothing of that kind. Needs `shots` and `timeline`.
+        the chance has nothing of that kind. The possession's opening race from
+        `Playbook.transitions` (`toFrontcourt`, `defenceSet`, `raceWon`,
+        `attackersAhead`, `defendersAhead`, `advantage`) on each of its chances:
+        a putback before the defence is set is still in transition. Needs `shots` and `timeline`.
         """
         table = self.handle.events("chances")
         optional = [c for c in ("transition", "startType") if c in table.columns]
@@ -731,6 +734,16 @@ class Build:
                 actions=pl.struct("setId", "frameIdx", pl.col("action").cast(pl.String))
             )
         )
+        race = (
+            self.plays.transitions()
+            .collect()
+            .drop("gameId", "period", "offTeamId", "startFrame")
+        )
+        opening = (
+            chances.select("chanceId", "possessionId")
+            .join(race, on="possessionId")
+            .drop("possessionId")
+        )
         return (
             chances.join(field_goals, on="chanceId", how="left")
             .join(free_throws, on="chanceId", how="left")
@@ -743,6 +756,7 @@ class Build:
             .join(phases, on="chanceId", how="left")
             .join(alignments, on="chanceId", how="left")
             .join(actions, on="chanceId", how="left")
+            .join(opening, on="chanceId", how="left")
             .sort("gameId", "period", "startFrame")
         )
 

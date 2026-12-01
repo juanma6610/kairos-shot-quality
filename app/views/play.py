@@ -465,6 +465,7 @@ def _steps(
         return int(total[np.searchsorted(ends, frame, side="right")])
 
     phases = chance.get("phases") or []
+    race = _race_label(chance)
     p_start = np.array([p["startFrame"] for p in phases], dtype=float)
     p_end = np.array([p["endFrame"] for p in phases], dtype=float)
     live = events.filter(pl.col("type").is_in(_HIGHLIGHT))
@@ -632,7 +633,7 @@ def _steps(
         )
         caption = " · ".join(
             [
-                _phase_label(phase, x, y, attack),
+                _phase_label(phase, x, y, attack, race),
                 *(n.upper() for n in dict.fromkeys(names)),
             ]
         ).strip(" ·")
@@ -894,18 +895,30 @@ def _phase_text(caption: str) -> dict:
     }
 
 
-def _phase_label(phase: str, x: np.ndarray, y: np.ndarray, attack: np.ndarray) -> str:
-    """The phase box's name for a frame, with its counts, attackers v defenders:
-    in transition, those past half court then the trailers behind it; in the
-    rebound phase, those inside the arc, who could grab it."""
+def _race_label(chance: dict) -> str:
+    """The phase box's name for transition: the possession's race as
+    `Playbook.transitions` read it — who was ahead of the ball as it crossed half
+    court, and how long it took. Plain `TRANSITION` where the chance runs none."""
+    if not chance.get("raceWon"):
+        return "TRANSITION"
+    return (
+        f"TRANSITION {chance['attackersAhead']}-ON-{chance['defendersAhead']}"
+        f" · HALF COURT IN {chance['toFrontcourt']:.1f} S"
+    )
+
+
+def _phase_label(
+    phase: str, x: np.ndarray, y: np.ndarray, attack: np.ndarray, race: str
+) -> str:
+    """The phase box's name for a frame: in transition, the possession's `race`;
+    in the rebound phase, attackers v defenders inside the arc, who could grab it."""
     attack = attack.astype(bool)
 
     def count(where: np.ndarray) -> str:
         return f"{int((where & attack).sum())}v{int((where & ~attack).sum())}"
 
     if phase == "transition":
-        ahead = x < 0  # oriented: the attacked hoop is at negative x
-        return f"TRANSITION {count(ahead)} · TRAIL {count(~ahead)}"
+        return race
     if phase == "finish":
         return f"{_PHASE_NAME[phase].upper()} {count(~np.asarray(is_three(x, y)))}"
     return phase.upper()
@@ -1256,7 +1269,8 @@ def _panel(
         pl.col("type").is_in(("shot", "turnover", "foul", "free_throw"))
     )
     st.markdown(
-        _log("Actions, in order", actions, "None marked")
+        _transition(chance, chances)
+        + _log("Actions, in order", actions, "None marked")
         + _log("Result", outcomes, "No shot, turnover or foul marked"),
         unsafe_allow_html=True,
     )
@@ -1288,6 +1302,30 @@ def _roster(frames: pl.DataFrame, chance: dict) -> str:
             f"<ol>{items}</ol></div>"
         )
     return f'<div class="roster">{"".join(columns)}</div>'
+
+
+def _transition(chance: dict, chances: pl.DataFrame) -> str:
+    """A panel section for a chance played in transition: how fast the ball got
+    over half court against the ten-game typical for won races, and the numbers
+    ahead of it. Empty otherwise."""
+    in_transition = any(p["phase"] == "transition" for p in chance.get("phases") or [])
+    if not (chance.get("raceWon") and in_transition):
+        return ""
+    typical = chances.filter("raceWon").unique("possessionId")["toFrontcourt"].median()
+    ahead, back = chance["attackersAhead"], chance["defendersAhead"]
+    rush = (
+        "Odd-man rush" if chance["advantage"] >= 1 else "Even numbers"
+    ) + f", {ahead} on {back}"
+    detail = f"Over half court · typical {typical:.1f} s"
+    if chance["defenceSet"] is not None:
+        detail += f" · defence back in {chance['defenceSet']:.1f} s"
+    return (
+        '<div class="play-log"><div class="play-log-title">Transition</div>'
+        '<ol class="play-log-list"><li class="play-log-row">'
+        f'<span class="play-log-time">{chance["toFrontcourt"]:.1f} s</span>'
+        f"<div><strong>{escape(rush)}</strong>"
+        f"<small>{escape(detail)}</small></div></li></ol></div>"
+    )
 
 
 #: How an event's second participant reads after the first.

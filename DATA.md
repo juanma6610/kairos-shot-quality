@@ -184,6 +184,13 @@ The evidence behind each constant; the code keeps only what it is and how it was
   `OFF_PRIMARY_COST` together): 35% of set time unstructured, 54% of sets change
   alignment, and a pick inside a horns segment is in the middle 88% of the time
   against 56% elsewhere (Cramér's V with `picks.locationType` 0.278).
+- **`Playbook.transitions`:** 1,555 possessions; 425 (27.3%) open by winning
+  the race from the backcourt, over half court in a median 3.4 s, 78 of them
+  odd-man rushes (`advantage` ≥ 1); 40 never take the ball over, 69 start with it
+  already over (no race: before the backcourt rule, 16 of these counted as won,
+  as `0-on-0 in 0.0 s`). `raceWon` is the possession's first phase being
+  `transition` except on 5, which open on the previous chance's rebound, where
+  `phases` says `finish`.
 - **`FIT_SIGMA` = 8 ft:** at 16 ft a third of sets change alignment, V 0.244.
 - **`STAY_RATE` = 0.999:** results barely move over 0.998–0.9995.
 - **`OFF_PRIMARY_COST` = 8 nats/s:** A → B → A swaps 240 → 190 against one pass,

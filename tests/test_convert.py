@@ -528,7 +528,19 @@ def test_the_cli_converts_and_prints_where(mini, tmp_path, capsys):
     from acbkit.convert import main
 
     out = tmp_path / "cli-cache"
-    assert main(["--source", str(mini.root), "--cache", str(out), "--games", str(GAME_IDS[0])]) == 0
+    assert (
+        main(
+            [
+                "--source",
+                str(mini.root),
+                "--cache",
+                str(out),
+                "--games",
+                str(GAME_IDS[0]),
+            ]
+        )
+        == 0
+    )
     assert capsys.readouterr().out.strip() == str(out)
     assert Cache(out).tracking(GAME_IDS[0]).exists()
 
@@ -536,6 +548,8 @@ def test_the_cli_converts_and_prints_where(mini, tmp_path, capsys):
 def test_the_cli_reports_a_missing_source_instead_of_raising(tmp_path, capsys):
     from acbkit.convert import main
 
-    assert main(["--source", str(tmp_path / "nowhere"), "--cache", str(tmp_path / "c")]) == 1
+    assert (
+        main(["--source", str(tmp_path / "nowhere"), "--cache", str(tmp_path / "c")])
+        == 1
+    )
     assert capsys.readouterr().out.startswith("error:")
-

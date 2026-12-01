@@ -39,6 +39,14 @@ def test_a_shot_clock_reset_at_the_release_is_read_on_the_frame_before(features)
     )  # the rest pass through
 
 
+def test_given_attempts_are_described_instead_of_the_box_score_ones(mini_cache):
+    handle = Tracked(cache=mini_cache)
+    every = handle.shots.filter(pl.col("location").is_not_null())
+    assert every.height > ShotFeatures(handle).shots.height  # fouled misses are back
+    f = ShotFeatures(handle, every)
+    assert f.table("geometry")["shotId"].to_list() == every["id"].to_list()
+
+
 def test_an_unknown_block_names_the_ones_there_are(features):
     with pytest.raises(ValueError, match="geometry"):
         features.table("geometry", "vibes")
@@ -152,9 +160,15 @@ def test_drift_is_signed_toward_the_shooters_own_left():
 
     hx = FIBA.hoop_x
     defender = (2, 20, hx + 7, 0, 0, 0, 0, 0)
-    left = _motion(_hand_built([(1, 10, hx + 10, 0, 0, 4, 0, 0), defender])).row(0, named=True)
-    right = _motion(_hand_built([(1, 10, hx + 10, 0, 0, -4, 0, 0), defender])).row(0, named=True)
-    assert left["shooterDrift"] == pytest.approx(4) and right["shooterDrift"] == pytest.approx(-4)
+    left = _motion(_hand_built([(1, 10, hx + 10, 0, 0, 4, 0, 0), defender])).row(
+        0, named=True
+    )
+    right = _motion(_hand_built([(1, 10, hx + 10, 0, 0, -4, 0, 0), defender])).row(
+        0, named=True
+    )
+    assert left["shooterDrift"] == pytest.approx(4) and right[
+        "shooterDrift"
+    ] == pytest.approx(-4)
     assert left["shooterAcross"] == right["shooterAcross"] == pytest.approx(4)
 
 

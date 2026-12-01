@@ -28,7 +28,7 @@ def test_season_and_load_game_find_the_cache_from_its_env_var(mini_cache, monkey
 
 def test_players_include_the_untracked_and_resolve_aliases(mini_cache):
     players = Season(mini_cache).players
-    assert 303 in players["playerId"].to_list()          # aggregates only, never tracked
+    assert 303 in players["playerId"].to_list()  # aggregates only, never tracked
     alias = players.filter(pl.col("playerId") == 102)
     assert alias["canonicalId"].item() == 101
 

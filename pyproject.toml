@@ -22,9 +22,10 @@ requires = ["uv_build>=0.12.11,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-# The analysis (notebooks, scripts) uses scikit-learn and skillcornerviz; the library never imports them.
+# The analysis (notebooks, scripts) uses scikit-learn and skillcornerviz (pyarrow for its pandas input); the library never imports them.
 analysis = [
     "scikit-learn>=1.9.0",
+    "pyarrow>=17",
     "skillcornerviz>=1.2.2",
 ]
 app = [

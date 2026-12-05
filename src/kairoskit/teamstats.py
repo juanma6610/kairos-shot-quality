@@ -1,4 +1,3 @@
-
 """Team box scores from the event tables.
 
 `box_score` gives one row per team per game with each count for the team and,

@@ -28,13 +28,13 @@ import numpy as np
 import polars as pl
 
 from kairoskit.load import season
+from kairoskit.window import FPS
 from scripts.shot_creation import created
 
 #: A look is a quality look when its shot goes in at least this often (SkillCorner's `shotQuality`).
 QUALITY_LOOK = 0.5
 #: Longest gap, in seconds, between the pass before and the assisting pass (the assister's touch).
 SECONDARY_WINDOW = 4.0
-FPS = 25
 
 
 def secondary(t, looks: pl.DataFrame) -> pl.DataFrame:
@@ -94,6 +94,66 @@ def secondary(t, looks: pl.DataFrame) -> pl.DataFrame:
     return assist.select(
         "shotId", "assisterId", "assistFrom", "assistTo", "assistStart"
     ).join(before, on="shotId", how="left")
+
+
+def print_secondary(s, looks: pl.DataFrame) -> None:
+    """Secondary looks: the pass before the assisting pass, credited with the same shot."""
+    chain = secondary(s.tracked, looks)
+    names = s.players.select(secondId="playerId", second="name")
+    both = looks.join(chain, on="shotId", how="left").join(
+        names, on="secondId", how="left"
+    )
+    matched = both["assisterId"].is_not_null().sum()
+    agree = both.filter(pl.col("assisterId").is_not_null())
+    agree = (agree["assisterId"] == agree["passerId"]).mean()
+    has = both.filter(pl.col("secondId").is_not_null())
+    q = both.filter("quality")
+    print(
+        f"\nSecondary looks: assisting pass found for {matched} of {both.height} looks (passer agrees with the "
+        f"shot's `passerId` on {agree:.0%}); a pass before it within {SECONDARY_WINDOW:.0f} s on {has.height} "
+        f"({has.height / both.height:.0%}), median gap {has['gap'].median():.1f} s"
+    )
+    print(
+        f"quality looks with a pass before: {q['secondId'].is_not_null().mean():.0%}, against "
+        f"{both.filter(~pl.col('quality'))['secondId'].is_not_null().mean():.0%} for the other looks; "
+        f"mean quality {has['q'].mean():.1%} with a pass before, "
+        f"{both.filter(pl.col('secondId').is_null())['q'].mean():.1%} without"
+    )
+    # the same look's quality beyond its spot, with and without a pass before (90%: resampling possessions)
+    v = both["createdPts"].to_numpy()
+    b = both["secondId"].is_not_null().to_numpy()
+    possessions, index = np.unique(both["possessionId"].to_numpy(), return_inverse=True)
+    rng = np.random.default_rng(0)
+    draws = []
+    for _ in range(1000):
+        w = np.bincount(
+            rng.integers(0, len(possessions), len(possessions)),
+            minlength=len(possessions),
+        )[index]
+        draws.append(
+            ((w * v)[b].sum() / w[b].sum() - (w * v)[~b].sum() / w[~b].sum()) * 100
+        )
+    lo, hi = np.quantile(draws, [0.05, 0.95])
+    print(
+        f"quality beyond the spot, with a pass before minus without: {(v[b].mean() - v[~b].mean()) * 100:+.1f} "
+        f"points per 100 shots (90%: {lo:+.1f} to {hi:+.1f}); threes {both.filter(pl.col('secondId').is_not_null())['three'].mean():.0%} "
+        f"against {both.filter(pl.col('secondId').is_null())['three'].mean():.0%}"
+    )
+    with pl.Config(tbl_rows=10, float_precision=2):
+        print("\nBy the passer before, ten games (what happened, not a rating):")
+        print(
+            has.group_by("second")
+            .agg(
+                secondaryLooks=pl.len(),
+                secondaryXA=pl.col("q").sum(),
+                qualityLooks=pl.col("quality").sum(),
+            )
+            .sort("secondaryXA", descending=True)
+            .head(10)
+        )
+
+
+# ------------------------------------------------------------------ report
 
 
 def main() -> None:
@@ -156,63 +216,6 @@ def main() -> None:
             .head(12)
         )
     print_secondary(s, looks)
-
-
-def print_secondary(s, looks: pl.DataFrame) -> None:
-    """Secondary looks: the pass before the assisting pass, credited with the same shot."""
-    chain = secondary(s.tracked, looks)
-    names = s.players.select(secondId="playerId", second="name")
-    both = looks.join(chain, on="shotId", how="left").join(
-        names, on="secondId", how="left"
-    )
-    matched = both["assisterId"].is_not_null().sum()
-    agree = both.filter(pl.col("assisterId").is_not_null())
-    agree = (agree["assisterId"] == agree["passerId"]).mean()
-    has = both.filter(pl.col("secondId").is_not_null())
-    q = both.filter("quality")
-    print(
-        f"\nSecondary looks: assisting pass found for {matched} of {both.height} looks (passer agrees with the "
-        f"shot's `passerId` on {agree:.0%}); a pass before it within {SECONDARY_WINDOW:.0f} s on {has.height} "
-        f"({has.height / both.height:.0%}), median gap {has['gap'].median():.1f} s"
-    )
-    print(
-        f"quality looks with a pass before: {q['secondId'].is_not_null().mean():.0%}, against "
-        f"{both.filter(~pl.col('quality'))['secondId'].is_not_null().mean():.0%} for the other looks; "
-        f"mean quality {has['q'].mean():.1%} with a pass before, "
-        f"{both.filter(pl.col('secondId').is_null())['q'].mean():.1%} without"
-    )
-    # the same look's quality beyond its spot, with and without a pass before (90%: resampling possessions)
-    v = both["createdPts"].to_numpy()
-    b = both["secondId"].is_not_null().to_numpy()
-    possessions, index = np.unique(both["possessionId"].to_numpy(), return_inverse=True)
-    rng = np.random.default_rng(0)
-    draws = []
-    for _ in range(1000):
-        w = np.bincount(
-            rng.integers(0, len(possessions), len(possessions)),
-            minlength=len(possessions),
-        )[index]
-        draws.append(
-            ((w * v)[b].sum() / w[b].sum() - (w * v)[~b].sum() / w[~b].sum()) * 100
-        )
-    lo, hi = np.quantile(draws, [0.05, 0.95])
-    print(
-        f"quality beyond the spot, with a pass before minus without: {(v[b].mean() - v[~b].mean()) * 100:+.1f} "
-        f"points per 100 shots (90%: {lo:+.1f} to {hi:+.1f}); threes {both.filter(pl.col('secondId').is_not_null())['three'].mean():.0%} "
-        f"against {both.filter(pl.col('secondId').is_null())['three'].mean():.0%}"
-    )
-    with pl.Config(tbl_rows=10, float_precision=2):
-        print("\nBy the passer before, ten games (what happened, not a rating):")
-        print(
-            has.group_by("second")
-            .agg(
-                secondaryLooks=pl.len(),
-                secondaryXA=pl.col("q").sum(),
-                qualityLooks=pl.col("quality").sum(),
-            )
-            .sort("secondaryXA", descending=True)
-            .head(10)
-        )
 
 
 if __name__ == "__main__":

@@ -28,9 +28,6 @@ shared the floor are compared all the same: a limit of the data, not a finding.
     uv run python -m scripts.points_lost
 """
 
-import matplotlib
-
-matplotlib.use("Agg")
 import numpy as np
 import polars as pl
 
@@ -42,6 +39,7 @@ from scripts.shooting_grades import (
     JOINT,
     TYPES,
     ZONES,
+    _with_unknown,
     _zone,
     count_column,
     per_player,
@@ -83,15 +81,8 @@ def family_making(s: Season) -> pl.DataFrame:
         + [f"cst_{t}_attempts" for t in TYPES]
         + [f"{j}_attempts" for j in JOINT]
     )
-    p = (
-        per_player(s, s.aggregates.shots, counts)
-        .filter(pl.col("attempts") > 0)
-        .with_columns(
-            cl_unknown_attempts=pl.col("attempts")
-            - pl.sum_horizontal(f"cl_{c}_attempts" for c in CONTESTS),
-            cst_unknown_attempts=pl.col("attempts")
-            - pl.sum_horizontal(f"cst_{t}_attempts" for t in TYPES),
-        )
+    p = _with_unknown(
+        per_player(s, s.aggregates.shots, counts).filter(pl.col("attempts") > 0)
     )
     effects, zone_mean = quality_effects(s)
     # zone_mean holds the mean of every effect, distance included, so α + zone_mean is the zone's season FG%;

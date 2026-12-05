@@ -6,9 +6,6 @@ and cannot draw into a shared one; `join` puts two panels side by side at the sa
 
 import io
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from PIL import Image
 from skillcornerviz.standard_plots import bar_plot

@@ -705,10 +705,20 @@ class Matchups(Model):
         a_speed = (pl.col("avx") ** 2 + pl.col("avy") ** 2).sqrt()
         d_speed = (pl.col("dvx") ** 2 + pl.col("dvy") ** 2).sqrt()
         to_hoop = to_segment(
-            pl.col("dx"), pl.col("dy"), pl.col("ax"), pl.col("ay"), FIBA.hoop_x, FIBA.hoop_y
+            pl.col("dx"),
+            pl.col("dy"),
+            pl.col("ax"),
+            pl.col("ay"),
+            FIBA.hoop_x,
+            FIBA.hoop_y,
         )
         to_lane = to_segment(
-            pl.col("dx"), pl.col("dy"), pl.col("hx"), pl.col("hy"), pl.col("ax"), pl.col("ay")
+            pl.col("dx"),
+            pl.col("dy"),
+            pl.col("hx"),
+            pl.col("hy"),
+            pl.col("ax"),
+            pl.col("ay"),
         )
         hoop_distance = distance_to_hoop(pl.col("ax"), pl.col("ay"))
         lane_length = distance(pl.col("hx"), pl.col("hy"), pl.col("ax"), pl.col("ay"))

@@ -1057,6 +1057,7 @@ dependencies = [
 
 [package.dev-dependencies]
 analysis = [
+    { name = "pyarrow" },
     { name = "scikit-learn" },
     { name = "skillcornerviz" },
 ]
@@ -1084,6 +1085,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 analysis = [
+    { name = "pyarrow", specifier = ">=17" },
     { name = "scikit-learn", specifier = ">=1.9.0" },
     { name = "skillcornerviz", specifier = ">=1.2.2" },
 ]

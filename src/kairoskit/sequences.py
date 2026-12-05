@@ -36,8 +36,19 @@ FEATURES = ("x", "y", "z", "vx", "vy", "isAttack", "isActor", "isBallHandler", "
 #: Frames a velocity difference spans: the `K_VELOCITY` convention, ending at the step.
 _SPAN = 2 * K_VELOCITY
 #: The window columns `_sequences` reads; selecting them first lets polars skip the rest.
-_COLUMNS = ("eventId", "frameOffset", "playerId", "teamId", "offTeamId", "ballHandlerId",
-            "x", "y", "ballX", "ballY", "ballZ")
+_COLUMNS = (
+    "eventId",
+    "frameOffset",
+    "playerId",
+    "teamId",
+    "offTeamId",
+    "ballHandlerId",
+    "x",
+    "y",
+    "ballX",
+    "ballY",
+    "ballZ",
+)
 
 
 @dataclass(frozen=True)
@@ -56,7 +67,9 @@ class Sequences:
     names: tuple[str, ...] = FEATURES
 
 
-def to_sequences(handle: Tracked, events: pl.DataFrame, *, actor: str, before: float) -> Sequences:
+def to_sequences(
+    handle: Tracked, events: pl.DataFrame, *, actor: str, before: float
+) -> Sequences:
     """The `before` seconds of tracking up to each event, as fixed-shape arrays.
 
     Parameters
@@ -91,42 +104,90 @@ def to_sequences(handle: Tracked, events: pl.DataFrame, *, actor: str, before: f
     all-False row.
     """
     n_before = round(before * FPS)
-    rows = handle.event_windows(events, before=(n_before + _SPAN) / FPS).select(_COLUMNS).collect()
+    rows = (
+        handle.event_windows(events, before=(n_before + _SPAN) / FPS)
+        .select(_COLUMNS)
+        .collect()
+    )
     return _sequences(rows, events, actor=actor, n_before=n_before)
 
 
-def _sequences(rows: pl.DataFrame, events: pl.DataFrame, *, actor: str, n_before: int) -> Sequences:
+def _sequences(
+    rows: pl.DataFrame, events: pl.DataFrame, *, actor: str, n_before: int
+) -> Sequences:
     """`to_sequences` on window rows that reach `n_before + _SPAN` frames back."""
     required = ("id", "gameId", "offTeamId", actor)
     if missing := [c for c in required if c not in events.columns]:
-        raise ValueError(f"events need {missing}; `offTeamId` keeps each window oriented one way.")
+        raise ValueError(
+            f"events need {missing}; `offTeamId` keeps each window oriented one way."
+        )
     steps = n_before + 1 + _SPAN
     index = events.select(eventId="id", actorId=actor).with_row_index("e")
     is_actor = pl.col("playerId") == pl.col("actorId")
-    rows = (rows.join(index, on="eventId")
-            .with_columns(t=pl.col("frameOffset") + steps - 1, attack=IS_ATTACK, isActor=is_actor))
+    rows = rows.join(index, on="eventId").with_columns(
+        t=pl.col("frameOffset") + steps - 1, attack=IS_ATTACK, isActor=is_actor
+    )
     # Slots once per event, on its own frame: attackers 0-4 with the actor first, defenders 5-9.
-    slots = (rows.filter(pl.col("frameOffset") == 0)
-             .sort("e", "attack", "isActor", "playerId", descending=[False, True, True, False])
-             .with_columns(slot=pl.int_range(pl.len()).over("e", "attack")
-                           + pl.when("attack").then(0).otherwise(PER_SIDE))
-             .select("e", "playerId", "slot"))
+    slots = (
+        rows.filter(pl.col("frameOffset") == 0)
+        .sort(
+            "e", "attack", "isActor", "playerId", descending=[False, True, True, False]
+        )
+        .with_columns(
+            slot=pl.int_range(pl.len()).over("e", "attack")
+            + pl.when("attack").then(0).otherwise(PER_SIDE)
+        )
+        .select("e", "playerId", "slot")
+    )
     players = rows.join(slots, on=["e", "playerId"])
 
-    X = np.full((events.height, steps, ENTITIES, len(FEATURES)), np.nan, dtype=np.float32)
+    X = np.full(
+        (events.height, steps, ENTITIES, len(FEATURES)), np.nan, dtype=np.float32
+    )
     nan = pl.lit(None, pl.Float32)
     e, t, s = (players[c].to_numpy() for c in ("e", "t", "slot"))
-    X[e, t, s] = players.select(
-        "x", "y", z=pl.lit(0.0), vx=nan, vy=nan, isAttack="attack", isActor="isActor",
-        isBallHandler=(pl.col("playerId") == pl.col("ballHandlerId")).fill_null(False),
-        isBall=pl.lit(0.0)).cast(pl.Float32).to_numpy()
-    ball = players.unique(["e", "t"])                # only where the event could be anchored
-    X[ball["e"].to_numpy(), ball["t"].to_numpy(), BALL_SLOT] = ball.select(
-        x="ballX", y="ballY", z="ballZ", vx=nan, vy=nan, isAttack=pl.lit(0.0), isActor=pl.lit(0.0),
-        isBallHandler=pl.lit(0.0), isBall=pl.lit(1.0)).cast(pl.Float32).to_numpy()
+    X[e, t, s] = (
+        players.select(
+            "x",
+            "y",
+            z=pl.lit(0.0),
+            vx=nan,
+            vy=nan,
+            isAttack="attack",
+            isActor="isActor",
+            isBallHandler=(pl.col("playerId") == pl.col("ballHandlerId")).fill_null(
+                False
+            ),
+            isBall=pl.lit(0.0),
+        )
+        .cast(pl.Float32)
+        .to_numpy()
+    )
+    ball = players.unique(["e", "t"])  # only where the event could be anchored
+    X[ball["e"].to_numpy(), ball["t"].to_numpy(), BALL_SLOT] = (
+        ball.select(
+            x="ballX",
+            y="ballY",
+            z="ballZ",
+            vx=nan,
+            vy=nan,
+            isAttack=pl.lit(0.0),
+            isActor=pl.lit(0.0),
+            isBallHandler=pl.lit(0.0),
+            isBall=pl.lit(1.0),
+        )
+        .cast(pl.Float32)
+        .to_numpy()
+    )
 
     # Backward-looking velocity, then drop the steps that only fed it.
-    X[:, _SPAN:, :, 3:5] = (X[:, _SPAN:, :, 0:2] - X[:, :-_SPAN, :, 0:2]) * (FPS / _SPAN)
+    X[:, _SPAN:, :, 3:5] = (X[:, _SPAN:, :, 0:2] - X[:, :-_SPAN, :, 0:2]) * (
+        FPS / _SPAN
+    )
     X = X[:, _SPAN:]
-    return Sequences(X=X, mask=np.isfinite(X[..., :5]).all(-1), event_ids=events["id"].to_numpy(),
-                     groups=events["gameId"].to_numpy())
+    return Sequences(
+        X=X,
+        mask=np.isfinite(X[..., :5]).all(-1),
+        event_ids=events["id"].to_numpy(),
+        groups=events["gameId"].to_numpy(),
+    )

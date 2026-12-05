@@ -19,9 +19,6 @@ Ten games: by play and by team, never by player. Intervals resample whole posses
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
 import numpy as np
 import polars as pl
 from sklearn.compose import ColumnTransformer
@@ -34,6 +31,7 @@ from kairoskit.features import ShotFeatures
 from kairoskit.load import Season, season
 from scripts.panels import bar_panel, join
 from scripts.points_lost import _draw, family_making, per_shot, shots_with_floor
+from scripts.shot_selection import PLAY_RULES, label
 
 DRAWS = 1000
 FIGURE = Path(__file__).resolve().parents[1] / "figures" / "creation.png"
@@ -41,19 +39,6 @@ FIGURE = Path(__file__).resolve().parents[1] / "figures" / "creation.png"
 MIN_PLAY_SHOTS = 40
 
 
-#: How the shooter got the shot, as in `shot_selection.plays`; a shot takes the first that applies in an order.
-PLAY_RULES = {
-    "putback": pl.col("chanceStart").is_in(["FGORB", "FTORB"]),
-    "transition": pl.col("transition").fill_null(False),
-    "post-up": pl.col("postUp").fill_null(False),
-    "isolation": pl.col("isolation").fill_null(False),
-    "own drive": pl.col("shooterDrove").fill_null(False),
-    "pick, handler": pl.col("shooterInPick") == "handler",
-    "pick, roll or pop": pl.col("shooterInPick") == "screener",
-    "off-ball screen": pl.col("offScreen").fill_null(False),
-    "kick-out from the paint": pl.col("kickOut").fill_null(False),
-    "other catch": pl.col("passDistance").is_not_null(),
-}
 #: The order `shot_selection.plays` uses, and two others to check the ranking does not hinge on it.
 ORDERS = {
     "main": list(PLAY_RULES),
@@ -84,12 +69,34 @@ ORDERS = {
 }
 
 
-def label(order: list[str]) -> pl.Expr:
-    """The play of each shot under `order`; `other` when none applies."""
-    expr = pl.lit("other")
-    for name in reversed(order):
-        expr = pl.when(PLAY_RULES[name]).then(pl.lit(name)).otherwise(expr)
-    return expr
+#: Short names for the figure.
+PLAY_NAMES = {
+    "kick-out from the paint": "Kick-out from the paint",
+    "transition": "Transition",
+    "pick, roll or pop": "Pick: roll or pop",
+    "pick, handler": "Pick: handler shoots",
+    "other catch": "Other catch",
+    "off-ball screen": "Off-ball screen",
+    "putback": "Putback",
+    "post-up": "Post-up",
+    "isolation": "Isolation",
+    "own drive": "Drive, finished by the driver",
+}
+#: A play is drawn in colour when it creates or spends this much, in points per 100 shots.
+CLEAR_EFFECT = 5
+
+
+#: Panel B's rungs, top to bottom: from the most passing to the most dribbling.
+LADDER = [
+    "2+ passes",
+    "1 pass",
+    "Own shot, 0-2 dribbles",
+    "Own shot, 3-5 dribbles",
+    "Own shot, 6+ dribbles",
+]
+
+
+# ------------------------------------------------------------------ what each play created
 
 
 def attempts(s: Season) -> pl.DataFrame:
@@ -208,99 +215,6 @@ def created(s: Season) -> pl.DataFrame:
     )
 
 
-def robustness(s: Season) -> pl.DataFrame:
-    """Points created per shot, per play, under each variant: the play order, the location model, and fouls
-    counted. Each column is held out by game as the main one is."""
-    shots = attempts(s)
-    box = shots.filter("boxScore")
-    q = box["q"].to_numpy()
-    main_base = location_baseline(box, q)
-    spline_base = location_baseline(box, q, "spline")
-    fouls_base = location_baseline(shots, shots["value"].to_numpy())
-    columns = {
-        "main": box.with_columns(c=(pl.col("q") - main_base) * pl.col("pts")),
-        "passes first": box.with_columns(
-            c=(pl.col("q") - main_base) * pl.col("pts"),
-            play=label(ORDERS["passes first"]),
-        ),
-        "picks first": box.with_columns(
-            c=(pl.col("q") - main_base) * pl.col("pts"),
-            play=label(ORDERS["picks first"]),
-        ),
-        "spline location": box.with_columns(
-            c=(pl.col("q") - spline_base) * pl.col("pts")
-        ),
-        "fouls counted": shots.with_columns(c=pl.col("value") - fouls_base),
-    }
-    out = None
-    for name, df in columns.items():
-        t = df.group_by("play").agg(
-            pl.col("c").mean().alias(name), pl.len().alias(f"n {name}")
-        )
-        out = t if out is None else out.join(t, on="play", how="full", coalesce=True)
-    return out
-
-
-def bootstrap(
-    df: pl.DataFrame, by: str, columns: list[str], rng: np.random.Generator
-) -> pl.DataFrame:
-    """Per group of `by`: the mean of each column and its 90% interval, resampling whole possessions."""
-    possessions, index = np.unique(df["possessionId"].to_numpy(), return_inverse=True)
-    counts = np.stack(
-        [
-            np.bincount(
-                rng.integers(0, len(possessions), len(possessions)),
-                minlength=len(possessions),
-            )
-            for _ in range(DRAWS)
-        ]
-    )
-    weights = counts[:, index].astype(float)  # draws x shots
-    groups = df[by].to_numpy()
-    rows = []
-    for g in np.unique(groups):
-        mask = groups == g
-        row: dict = {by: g, "shots": int(mask.sum())}
-        w = weights[:, mask]
-        for c in columns:
-            v = df[c].cast(pl.Float64).fill_null(np.nan).to_numpy()[mask]
-            ok = ~np.isnan(v)
-            row[c] = float(v[ok].mean())
-            draws = (w[:, ok] @ v[ok]) / np.maximum(w[:, ok].sum(axis=1), 1)
-            row[f"{c}Lo"], row[f"{c}Hi"] = (
-                float(x) for x in np.quantile(draws, [0.05, 0.95])
-            )
-        rows.append(row)
-    return pl.DataFrame(rows)
-
-
-#: Short names for the figure.
-PLAY_NAMES = {
-    "kick-out from the paint": "Kick-out from the paint",
-    "transition": "Transition",
-    "pick, roll or pop": "Pick: roll or pop",
-    "pick, handler": "Pick: handler shoots",
-    "other catch": "Other catch",
-    "off-ball screen": "Off-ball screen",
-    "putback": "Putback",
-    "post-up": "Post-up",
-    "isolation": "Isolation",
-    "own drive": "Drive, finished by the driver",
-}
-#: A play is drawn in colour when it creates or spends this much, in points per 100 shots.
-CLEAR_EFFECT = 5
-
-
-#: Panel B's rungs, top to bottom: from the most passing to the most dribbling.
-LADDER = [
-    "2+ passes",
-    "1 pass",
-    "Own shot, 0-2 dribbles",
-    "Own shot, 3-5 dribbles",
-    "Own shot, 6+ dribbles",
-]
-
-
 def teamwork_ladder(s: Season, shots: pl.DataFrame) -> pl.DataFrame:
     """Each shot on the ladder from teamwork to one-on-one (`LADDER`), with `possessionId` and `createdPts`.
 
@@ -345,6 +259,97 @@ def teamwork_ladder(s: Season, shots: pl.DataFrame) -> pl.DataFrame:
         .drop_nulls("name")
         .select("shotId", "possessionId", "name", "createdPts")
     )
+
+
+# ------------------------------------------------------------------ intervals and robustness
+
+
+def bootstrap(
+    df: pl.DataFrame, by: str, columns: list[str], rng: np.random.Generator
+) -> pl.DataFrame:
+    """Per group of `by`: the mean of each column and its 90% interval, resampling whole possessions."""
+    possessions, index = np.unique(df["possessionId"].to_numpy(), return_inverse=True)
+    counts = np.stack(
+        [
+            np.bincount(
+                rng.integers(0, len(possessions), len(possessions)),
+                minlength=len(possessions),
+            )
+            for _ in range(DRAWS)
+        ]
+    )
+    weights = counts[:, index].astype(float)  # draws x shots
+    groups = df[by].to_numpy()
+    rows = []
+    for g in np.unique(groups):
+        mask = groups == g
+        row: dict = {by: g, "shots": int(mask.sum())}
+        w = weights[:, mask]
+        for c in columns:
+            v = df[c].cast(pl.Float64).fill_null(np.nan).to_numpy()[mask]
+            ok = ~np.isnan(v)
+            row[c] = float(v[ok].mean())
+            draws = (w[:, ok] @ v[ok]) / np.maximum(w[:, ok].sum(axis=1), 1)
+            row[f"{c}Lo"], row[f"{c}Hi"] = (
+                float(x) for x in np.quantile(draws, [0.05, 0.95])
+            )
+        rows.append(row)
+    return pl.DataFrame(rows)
+
+
+def robustness(s: Season) -> pl.DataFrame:
+    """Points created per shot, per play, under each variant: the play order, the location model, and fouls
+    counted. Each column is held out by game as the main one is."""
+    shots = attempts(s)
+    box = shots.filter("boxScore")
+    q = box["q"].to_numpy()
+    main_base = location_baseline(box, q)
+    spline_base = location_baseline(box, q, "spline")
+    fouls_base = location_baseline(shots, shots["value"].to_numpy())
+    columns = {
+        "main": box.with_columns(c=(pl.col("q") - main_base) * pl.col("pts")),
+        "passes first": box.with_columns(
+            c=(pl.col("q") - main_base) * pl.col("pts"),
+            play=label(ORDERS["passes first"]),
+        ),
+        "picks first": box.with_columns(
+            c=(pl.col("q") - main_base) * pl.col("pts"),
+            play=label(ORDERS["picks first"]),
+        ),
+        "spline location": box.with_columns(
+            c=(pl.col("q") - spline_base) * pl.col("pts")
+        ),
+        "fouls counted": shots.with_columns(c=pl.col("value") - fouls_base),
+    }
+    out = None
+    for name, df in columns.items():
+        t = df.group_by("play").agg(
+            pl.col("c").mean().alias(name), pl.len().alias(f"n {name}")
+        )
+        out = t if out is None else out.join(t, on="play", how="full", coalesce=True)
+    return out
+
+
+def print_robustness(s: Season) -> None:
+    """The creation table under each variant, with its rank agreement with the main one."""
+    r = robustness(s)
+    variants = [c for c in r.columns if c != "play" and not c.startswith("n ")]
+    kept = r.filter(pl.col("n main") >= MIN_PLAY_SHOTS)
+    print(
+        "\nRobustness: points created per shot by play under each variant (plays with 40+ shots in the main one):"
+    )
+    print(
+        kept.select("play", *variants, "n fouls counted").sort("main", descending=True)
+    )
+    for v in variants[1:]:
+        rho = kept.select(pl.corr("main", v, method="spearman")).item()
+        flips = kept.filter(pl.col("main").sign() != pl.col(v).sign()).height
+        print(
+            f"  {v:16s} rank agreement with main {rho:.2f}; plays changing sign: {flips}"
+        )
+
+
+# ------------------------------------------------------------------ figure and report
 
 
 def figure(plays_: pl.DataFrame, ladder: pl.DataFrame) -> Path:
@@ -517,25 +522,6 @@ def main() -> None:
         f"\nfigure: {figure(plays_, ladder.group_by('name').agg(pl.col('createdPts').mean()))}"
     )
     print_robustness(s)
-
-
-def print_robustness(s: Season) -> None:
-    """The creation table under each variant, with its rank agreement with the main one."""
-    r = robustness(s)
-    variants = [c for c in r.columns if c != "play" and not c.startswith("n ")]
-    kept = r.filter(pl.col("n main") >= MIN_PLAY_SHOTS)
-    print(
-        "\nRobustness: points created per shot by play under each variant (plays with 40+ shots in the main one):"
-    )
-    print(
-        kept.select("play", *variants, "n fouls counted").sort("main", descending=True)
-    )
-    for v in variants[1:]:
-        rho = kept.select(pl.corr("main", v, method="spearman")).item()
-        flips = kept.filter(pl.col("main").sign() != pl.col(v).sign()).height
-        print(
-            f"  {v:16s} rank agreement with main {rho:.2f}; plays changing sign: {flips}"
-        )
 
 
 if __name__ == "__main__":

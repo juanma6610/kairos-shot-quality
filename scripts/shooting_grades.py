@@ -28,9 +28,6 @@ Grades are percentiles within the player's archetype (exp3), since a rim big's l
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
 import numpy as np
 import polars as pl
 from skillcornerviz.standard_plots import scatter_plot
@@ -86,6 +83,16 @@ ARCHETYPE_PRIOR = 10
 ARCHETYPE_K = ARCHETYPE_PCS = 4
 
 
+#: Zone names for Figure 2 (A).
+ZONE_NAMES = {
+    "rim": "Rim",
+    "paint": "Paint",
+    "mid-range": "Mid-range",
+    "corner three": "Corner three",
+    "above-the-break three": "Above-the-break three",
+}
+
+
 # ------------------------------------------------------------------ one row per player
 
 
@@ -99,6 +106,9 @@ def per_player(s: Season, table: pl.DataFrame, columns: list[str]) -> pl.DataFra
         .with_columns(pid=pl.coalesce("pid", "player_id"))
         .group_by("pid")
         .agg(pl.col(columns).sum())
+        .sort(
+            "pid"
+        )  # a fixed row order, so seeded draws over players repeat run to run
     )
 
 
@@ -397,6 +407,41 @@ def score(
     )
 
 
+def _percentiles(p: pl.DataFrame, graded: pl.Expr) -> pl.DataFrame:
+    """Percentiles of Shot Quality and shrunk shot-making within the archetype, graded players only. The
+    shot-making percentile gets a 90% interval (`makingPctLo`, `makingPctHi`): every graded player's
+    shot-making drawn from its posterior, then ranked again within the archetype."""
+
+    def pct(col: str | pl.Expr) -> pl.Expr:
+        e = pl.col(col) if isinstance(col, str) else col
+        return (e.rank().over("archetype") / pl.len().over("archetype") * 100).round()
+
+    g = p.filter(graded).with_columns(
+        qualityPct=pct("shotQuality"), makingPct=pct("makingShrunk")
+    )
+    rng = np.random.default_rng(0)
+    mean, sd = g["makingShrunk"].to_numpy(), g["makingSd"].to_numpy()
+    draws = np.stack(
+        [
+            g.select(pid="pid", archetype="archetype")
+            .with_columns(m=pl.Series(mean + sd * rng.standard_normal(len(mean))))
+            .select(pct("m"))
+            .to_series()
+            .to_numpy()
+            for _ in range(PCT_DRAWS)
+        ]
+    )
+    g = g.with_columns(
+        makingPctLo=pl.Series(np.quantile(draws, 0.05, axis=0)),
+        makingPctHi=pl.Series(np.quantile(draws, 0.95, axis=0)),
+    )
+    return p.join(
+        g.select("pid", "qualityPct", "makingPct", "makingPctLo", "makingPctHi"),
+        on="pid",
+        how="left",
+    ).sort("makingShrunk", descending=True)
+
+
 def grades(s: Season) -> pl.DataFrame:
     """One row per player with a shot: attempts, FG%, Shot Quality (expected FG%), shot-making raw and
     shrunk (against the league) with its 90% interval, archetype, and percentiles within the archetype for
@@ -428,6 +473,9 @@ def grades(s: Season) -> pl.DataFrame:
         )
         .pipe(_percentiles, graded)
     )
+
+
+# ------------------------------------------------------------------ checks: is shot-making a skill?
 
 
 def tracked_counts(s: Season) -> pl.DataFrame:
@@ -605,49 +653,7 @@ def effects_table(s: Season) -> None:
         print(zones)
 
 
-def _percentiles(p: pl.DataFrame, graded: pl.Expr) -> pl.DataFrame:
-    """Percentiles of Shot Quality and shrunk shot-making within the archetype, graded players only. The
-    shot-making percentile gets a 90% interval (`makingPctLo`, `makingPctHi`): every graded player's
-    shot-making drawn from its posterior, then ranked again within the archetype."""
-
-    def pct(col: str | pl.Expr) -> pl.Expr:
-        e = pl.col(col) if isinstance(col, str) else col
-        return (e.rank().over("archetype") / pl.len().over("archetype") * 100).round()
-
-    g = p.filter(graded).with_columns(
-        qualityPct=pct("shotQuality"), makingPct=pct("makingShrunk")
-    )
-    rng = np.random.default_rng(0)
-    mean, sd = g["makingShrunk"].to_numpy(), g["makingSd"].to_numpy()
-    draws = np.stack(
-        [
-            g.select(pid="pid", archetype="archetype")
-            .with_columns(m=pl.Series(mean + sd * rng.standard_normal(len(mean))))
-            .select(pct("m"))
-            .to_series()
-            .to_numpy()
-            for _ in range(PCT_DRAWS)
-        ]
-    )
-    g = g.with_columns(
-        makingPctLo=pl.Series(np.quantile(draws, 0.05, axis=0)),
-        makingPctHi=pl.Series(np.quantile(draws, 0.95, axis=0)),
-    )
-    return p.join(
-        g.select("pid", "qualityPct", "makingPct", "makingPctLo", "makingPctHi"),
-        on="pid",
-        how="left",
-    ).sort("makingShrunk", descending=True)
-
-
-#: Zone names for Figure 2 (A).
-ZONE_NAMES = {
-    "rim": "Rim",
-    "paint": "Paint",
-    "mid-range": "Mid-range",
-    "corner three": "Corner three",
-    "above-the-break three": "Above-the-break three",
-}
+# ------------------------------------------------------------------ figure and report
 
 
 def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Path:

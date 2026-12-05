@@ -144,7 +144,9 @@ def check_cache(cache: Cache, *, games: list[int] | None = None) -> CacheReport:
         return CacheReport(
             cache.root,
             [],
-            [f"missing: {', '.join(absent)} — run `python -m kairoskit.convert --force`"],
+            [
+                f"missing: {', '.join(absent)} — run `python -m kairoskit.convert --force`"
+            ],
         )
 
     table = pl.read_parquet(cache.games())

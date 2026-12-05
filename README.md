@@ -32,7 +32,7 @@ Extending `shotQuality` to the whole season constrains us to using linear models
 Where a shot is taken explains only a third of its `shotQuality`; the rest comes from how it was created. To
 isolate that part, each shot's quality is compared with an average shot from the same spot. The difference is what the play **created** (Figure 1).
 
-![Figure 1](.github/figures/creation.png)
+![Figure 1](app/assets/figures/creation.png)
 *Figure 1. Shot quality created beyond the spot, by play (A), and by
 passes before the shot or the shooter's dribbles (B).*
 
@@ -64,7 +64,7 @@ With `shotQuality` carried to the season, a player's shot-making is their FG% ab
 
 **Is shot making a skill?** The numbers lean that way: measured on the whole season **Kevin Punter** is a prime example 50 FG% on attempts worth 36.5% generating 21 more makes above expectation.
 
-![Figure 2](.github/figures/shooting.png)
+![Figure 2](app/assets/figures/shooting.png)
 *Figure 2. (A) What a shot from each zone is worth against playing on.
 (B) Shot Quality against shot-making for the 175 players with 100+ attempts in the season.*
 

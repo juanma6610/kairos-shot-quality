@@ -15,7 +15,6 @@ dependencies = [
     "platformdirs>=4.3.6",
     "polars>=1.44.2",
     "scipy>=1.17.1",
-    "skillcornerviz>=1.2.2",
 ]
 
 [build-system]
@@ -23,9 +22,10 @@ requires = ["uv_build>=0.12.11,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-# The analysis (notebooks, scripts) uses scikit-learn; the library never imports it.
+# The analysis (notebooks, scripts) uses scikit-learn and skillcornerviz; the library never imports them.
 analysis = [
     "scikit-learn>=1.9.0",
+    "skillcornerviz>=1.2.2",
 ]
 app = [
     "plotly>=5.24",

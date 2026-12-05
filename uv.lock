@@ -1053,12 +1053,12 @@ dependencies = [
     { name = "platformdirs" },
     { name = "polars" },
     { name = "scipy" },
-    { name = "skillcornerviz" },
 ]
 
 [package.dev-dependencies]
 analysis = [
     { name = "scikit-learn" },
+    { name = "skillcornerviz" },
 ]
 app = [
     { name = "plotly" },
@@ -1080,11 +1080,13 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.3.6" },
     { name = "polars", specifier = ">=1.44.2" },
     { name = "scipy", specifier = ">=1.17.1" },
-    { name = "skillcornerviz", specifier = ">=1.2.2" },
 ]
 
 [package.metadata.requires-dev]
-analysis = [{ name = "scikit-learn", specifier = ">=1.9.0" }]
+analysis = [
+    { name = "scikit-learn", specifier = ">=1.9.0" },
+    { name = "skillcornerviz", specifier = ">=1.2.2" },
+]
 app = [
     { name = "plotly", specifier = ">=5.24" },
     { name = "streamlit", specifier = ">=1.40" },

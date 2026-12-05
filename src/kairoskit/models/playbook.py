@@ -104,7 +104,7 @@ _TEMPLATE_POINTS = np.array(
     [[[spots()[n] for n in side] for side in both] for both in _SPOT_NAMES]
 )
 # An HMM over the alignments, decoded twice as `Matchups.assignments` is.
-# Chosen by `scripts/sweep_playbook.py`; no ground truth, so judged on what the
+# Chosen by `sweep_playbook.py` (unpublished); no ground truth, so judged on what the
 # labels do: how much set time stays unstructured, how often sets change
 # alignment, and how well alignments separate pick locations (Cramer's V with
 # `picks.locationType`). Evidence in DATA.md.
@@ -180,7 +180,7 @@ class Playbook(Model):
     >>> Playbook(game.clock_window(1, "10:00", "0:00")).phases()
     """
 
-    #: Override in a subclass to experiment, as `scripts/sweep_playbook.py` does.
+    #: Override in a subclass to experiment, as `sweep_playbook.py` (unpublished) does.
     loose_fit = LOOSE_FIT
     fit_sigma = FIT_SIGMA
     stay_rate = STAY_RATE

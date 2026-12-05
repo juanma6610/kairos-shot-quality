@@ -242,7 +242,7 @@ def test_computed_speed_reproduces_skillcorners(real_cache):
 def test_high_intensity_effort_counts(real_cache):
     """At 3 m/s^2 for >= 5 frames: 12,816 accelerations and 9,512 decelerations
     over the ten games. A change here means the masking, the ks or the effort
-    constants changed — rerun `scripts/sweep_kinematics.py` and update the
+    constants changed — rerun `sweep_kinematics.py` (unpublished) and update the
     comments in `kairoskit.models.kinematics`."""
     from kairoskit.load import Season
     from kairoskit.models.kinematics import Kinematics
@@ -401,7 +401,7 @@ def test_matchup_assignments_agree_with_skillcorner_on_93_percent(real_cache):
     """`Matchups.assignments` reads the defence from positions alone and agrees with
     the shipped `guardingId` on 93.4% of half-court defender-frames over the ten
     games, off its primary matchup on 3.0%. Pins the constants chosen by
-    `scripts/sweep_matchups.py`."""
+    `sweep_matchups.py` (unpublished)."""
     from kairoskit.load import Season
     from kairoskit.models.matchups import Matchups
     from kairoskit.window import orient
@@ -469,7 +469,7 @@ def test_the_built_cache_passes_its_checks(source, real_cache):
 def test_the_shipped_gravity_baseline_is_calibrated(real_cache):
     """Over all ten games, gravity averages zero in every cell the CSV holds, and
     the CSV covers every attacker-frame but 257. Fails when the pressure constants,
-    the zones or `drawn` change: rerun `scripts/sweep_gravity.py`."""
+    the zones or `drawn` change: rerun `sweep_gravity.py` (unpublished)."""
     from kairoskit.load import Season
     from kairoskit.models.matchups import Matchups
     from kairoskit.window import orient

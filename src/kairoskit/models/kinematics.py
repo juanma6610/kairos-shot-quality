@@ -57,7 +57,7 @@ __all__ = [
     "time_to_reach",
 ]
 
-# Measured by `scripts/sweep_kinematics.py`, by the rules in its docstring; rerun it
+# Measured by `sweep_kinematics.py` (unpublished), by the rules in its docstring; rerun it
 # before changing these. Evidence in DATA.md.
 #: Half-width of the velocity difference, in frames. Best agreement with
 #: SkillCorner's own `speed`.
@@ -105,7 +105,7 @@ G = 32.174
 MAX_EQUIVALENT_SLOPE = 0.45
 
 # Reach: how long a player needs to get somewhere. Measured by
-# `scripts/sweep_reach.py`: the model must explain where players really went.
+# `sweep_reach.py` (unpublished): the model must explain where players really went.
 #: Seconds a player keeps their current velocity before turning toward a target:
 #: the shortest at which one top speed explains real moves at every horizon.
 REACTION_TIME = 0.07
@@ -114,7 +114,7 @@ REACTION_TIME = 0.07
 TOP_SPEED = 5.26 * FT_PER_M
 #: PROVISIONAL. Fujimura and Sugihara's time constant for `arrival_time`, in
 #: seconds: from rest a player reaches 63% of TOP_SPEED in this time. Fitted on
-#: random-point contests (`scripts/sweep_control.py`), which favour long values;
+#: random-point contests (`sweep_control.py`, unpublished), which favour long values;
 #: refit on real contests when there are enough.
 ACCELERATION_TIME = 1.4
 #: Bisection steps in `arrival_time`: 10 s / 2^12, 2.4 ms of precision. A
@@ -135,7 +135,7 @@ class Kinematics(Model):
 
     requires = ("gameId", "period", "frameIdx", "playerId", "teamId", "x", "y")
     # Unannotated, so constants rather than constructor arguments. To experiment,
-    # subclass and override — as `scripts/sweep_kinematics.py` does.
+    # subclass and override — as `sweep_kinematics.py` (unpublished) does.
     k_velocity = K_VELOCITY
     k_acceleration = K_ACCELERATION
     max_pred_error = MAX_PRED_ERROR

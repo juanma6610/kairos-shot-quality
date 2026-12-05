@@ -59,7 +59,7 @@ _TEAM_MOTION = ["teamId", "x", "y", "vx", "vy"]
 #: PROVISIONAL. Court control's uncertainty: each player's arrival time is normal
 #: about `arrival_time`, with sd `CONTROL_KAPPA` times it — the further the point,
 #: the less sure the arrival. Maximum likelihood on random-point contests
-#: (`scripts/sweep_control.py`); refit on real contests when there are enough.
+#: (`sweep_control.py`, unpublished); refit on real contests when there are enough.
 #: Evidence in DATA.md.
 CONTROL_KAPPA = 0.26
 

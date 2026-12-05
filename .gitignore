@@ -5,6 +5,8 @@ cache/
 
 TODO.md
 CLAUDE.md
+DATA.md
+notebooks/
 
 docs/
 epv/ ##
@@ -20,6 +22,7 @@ wheels/
 # Virtual environments
 .venv
 scratch/
+sweeps/
 
 # EPV prototype for now leave out 
 epv/

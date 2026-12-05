@@ -63,7 +63,7 @@ __all__ = [
     "expected_pressure",
 ]
 
-# Chosen by `scripts/sweep_matchups.py`.
+# Chosen by `sweep_matchups.py` (unpublished).
 #: Where a defender guarding attacker k stands: GUARD_WEIGHTS . (O_k, B, H), the
 #: attacker, the ball and the hoop. Franks et al. (2015), fitted on the NBA.
 GUARD_WEIGHTS = (0.62, 0.11, 0.27)
@@ -83,7 +83,7 @@ OFF_PRIMARY_COST = 16.0
 SWITCH_WINDOW = 2.0
 
 # Defensive pressure, after NBA's Defensive Pressure Score.
-# Chosen by `scripts/sweep_pressure.py`.
+# Chosen by `sweep_pressure.py` (unpublished).
 #: Each distance-like part scores 2^(-value / half): 1 at zero, 0.5 at its median
 #: over SkillCorner's matchups.
 #: `distance` and `basketLine` in feet, `speedDiff` in ft/s, the rest ratios.
@@ -137,7 +137,7 @@ class Matchups(Model):
         "sign",
         "guardingId",
     )
-    #: Override in a subclass to experiment, as `scripts/sweep_matchups.py` does.
+    #: Override in a subclass to experiment, as `sweep_matchups.py` (unpublished) does.
     guard_weights = GUARD_WEIGHTS
     guard_sigma = GUARD_SIGMA
     stay_rate = STAY_RATE
@@ -169,7 +169,7 @@ class Matchups(Model):
         and `primaryId`, their man over the surrounding `switch_window`; the two
         differ while a defender helps or doubles. Calibrated to `guardingId`'s
         switch and double rates, never on agreement with it
-        (`scripts/sweep_matchups.py`).
+        (`sweep_matchups.py`, unpublished).
 
         Franks et al.'s (2015) HMM: each defender is a chain over the five
         attackers, standing near mu_k = `guard_weights` . (O_k, B, H) and staying
@@ -180,7 +180,7 @@ class Matchups(Model):
 
         Decodes only in-play frames with all ten players in the attacking half,
         five a side.
-        Constants were calibrated on the same frames (`scripts/sweep_matchups.py`).
+        Constants were calibrated on the same frames (`sweep_matchups.py`, unpublished).
         Every stoppage restarts the chains. Other frames get no row, not a null
         one: join back to tracking with `how="left"`. Looks ahead, so after the
         fact, not live. Collects the frames: about 1 s a game.
@@ -376,7 +376,7 @@ class Matchups(Model):
         `matched` marks the one-to-one pairing that maximises the defence's total
         pressure on each frame — so each attacker has one matched defender, and
         the pairs off it show help and doubles. The pairing is never tuned on
-        `guardingId` (`scripts/sweep_pressure.py`); for who guards whom, use
+        `guardingId` (`sweep_pressure.py`, unpublished); for who guards whom, use
         `assignments`, which is built for it.
 
         In-play frames only: with the clock stopped nobody is guarding. Needs
@@ -819,7 +819,7 @@ def expected_pressure() -> pl.DataFrame:
     mean `drawn` over the tracked games — the baseline `Matchups.gravity`
     measures against. NBA's Expected Defensive Pressure Score, by zone instead
     of a learned model. Ships with the package (`expected_pressure.csv`, built
-    by `scripts/sweep_gravity.py`); zone pairs with too little play have none.
+    by `sweep_gravity.py` (unpublished)); zone pairs with too little play have none.
     """
     zone = pl.Enum(COURT_ZONES)
     return pl.read_csv(

@@ -443,7 +443,7 @@ class Season:
 
 
 def season(cache: Cache | None = None) -> Season:
-    """The default index: `$kairoskit_CACHE`, else `./cache`."""
+    """The default index: `$KAIROSKIT_CACHE`, else `./cache`."""
     return Season(cache or locate_cache())
 
 

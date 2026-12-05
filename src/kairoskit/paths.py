@@ -32,7 +32,7 @@ AGGREGATES = ("shots", "drives", "picks")
 
 _SEASON = "20252026"  # the only season delivered; in both file names
 _DIRNAME = "opendata-basketball"
-_ENV_SOURCE, _ENV_CACHE, _APP = "kairoskit_DATA", "kairoskit_CACHE", "kairoskit"
+_ENV_SOURCE, _ENV_CACHE, _APP = "KAIROSKIT_DATA", "KAIROSKIT_CACHE", "kairoskit"
 
 
 class DataNotFoundError(FileNotFoundError):

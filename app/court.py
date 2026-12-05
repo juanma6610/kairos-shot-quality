@@ -12,13 +12,15 @@ display axes; everything drawn on it goes through that one function.
 
 from __future__ import annotations
 
+import copy
 import math
+from functools import cache
 
 import numpy as np
 import plotly.graph_objects as go
 
-from kairoskit.court import FIBA, Court
 from app import palette
+from kairoskit.court import FIBA, Court
 
 #: Radius of the free-throw and centre circles, in feet: 1.8 m.
 CIRCLE_RADIUS = 1.8 / 0.3048
@@ -28,6 +30,8 @@ BOARD_HALF = 3.0
 BOARD_OFFSET = 1.25
 #: Padding around the lines, in feet.
 PAD = 2.0
+#: Width of the team colour chips at the scoreboard's ends, in feet.
+SCOREBOARD_CHIP = 0.9
 
 
 def to_half(x, y):
@@ -82,8 +86,59 @@ def _paint(fig: go.Figure, xs, ys, color: str) -> None:
     )
 
 
+def scoreboard(
+    fig: go.Figure, y0: float, y1: float, *, half: float, clock: float, score: float
+) -> None:
+    """The scoreboard's blocks, shared by the Shot and Play views: the attack's
+    and defence's team blocks either side of a dark clock block (`clock` either
+    side of 0), a score cell `score` wide beside the clock on each side, each
+    team's colour chip at the ends, and an outline, `half` either side of 0,
+    between `y0` and `y1`. Text and logos are each view's own."""
+    chip = SCOREBOARD_CHIP
+    for x0, x1, fill in (
+        (-half, -clock, palette.SURFACE),
+        (-clock, clock, palette.PAGE),
+        (clock, half, palette.SURFACE),
+        (-clock - score, -clock, palette.RAISED),
+        (clock, clock + score, palette.RAISED),
+        (-half, -half + chip, palette.ATTACK),
+        (half - chip, half, palette.DEFENCE),
+    ):
+        fig.add_shape(
+            type="rect",
+            x0=x0,
+            x1=x1,
+            y0=y0,
+            y1=y1,
+            fillcolor=fill,
+            line={"width": 0},
+            layer="below",
+        )
+    fig.add_shape(
+        type="rect",
+        x0=-half,
+        x1=half,
+        y0=y0,
+        y1=y1,
+        line={"width": 1, "color": palette.AXIS},
+        layer="below",
+    )
+
+
 def half_court(court: Court = FIBA) -> go.Figure:
-    """The attacked half, hoop at the top. Add traces in `to_half` coordinates."""
+    """The attacked half, hoop at the top. Add traces in `to_half` coordinates.
+    A copy of one drawn once: copying is ~3x faster than drawing it again."""
+    return copy.deepcopy(_half_court(court))
+
+
+def full_court(court: Court = FIBA) -> go.Figure:
+    """The whole court in its own axes, the attacked hoop at negative x. A copy
+    of one drawn once, as `half_court`."""
+    return copy.deepcopy(_full_court(court))
+
+
+@cache
+def _half_court(court: Court) -> go.Figure:
     fig = go.Figure()
     hx, hy = court.hoop_x, court.hoop_y
     base = -court.x_limit
@@ -169,8 +224,8 @@ def half_court(court: Court = FIBA) -> go.Figure:
     return fig
 
 
-def full_court(court: Court = FIBA) -> go.Figure:
-    """The whole court in its own axes, the attacked hoop at negative x."""
+@cache
+def _full_court(court: Court) -> go.Figure:
     fig = go.Figure()
     xl, yl = court.x_limit, court.y_limit
     lane = court.paint_width / 2

@@ -21,7 +21,7 @@ def game(mini_cache) -> Game:
 
 
 def test_season_and_load_game_find_the_cache_from_its_env_var(mini_cache, monkeypatch):
-    monkeypatch.setenv("kairoskit_CACHE", str(mini_cache.root))
+    monkeypatch.setenv("KAIROSKIT_CACHE", str(mini_cache.root))
     assert season().game_ids == sorted(GAME_IDS)
     assert load_game(GAME_IDS[1]).game_id == GAME_IDS[1]
 

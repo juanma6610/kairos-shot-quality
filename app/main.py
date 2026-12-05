@@ -18,7 +18,7 @@ from app import data, nav, style
 from app.views import game, play, shot
 
 st.set_page_config(
-    page_title="ShotLab", layout="wide", initial_sidebar_state="collapsed"
+    page_title="KairosLabs", layout="wide", initial_sidebar_state="collapsed"
 )
 style.inject()
 

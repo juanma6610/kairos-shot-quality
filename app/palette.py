@@ -35,9 +35,6 @@ BALL = "#FFA324"
 #: shot in the coral that opens `QUALITY_RAMP`.
 PASS_TRAIL = BALL
 SHOT_TRAIL = "#E5645A"
-#: The ten-game typical, drawn behind everything.
-TYPICAL = "#8a877e"
-TYPICAL_BAND = "rgba(138, 135, 126, 0.18)"
 #: Dimmed players and trails: the team hue at reduced opacity.
 ATTACK_DIM = "rgba(0, 200, 0, 0.38)"
 #: An open passing lane's funnel on the Shot view: faint, so overlaps stay light.
@@ -58,7 +55,6 @@ QUALITY_RAMP = [
     "#8FD16A",
     "#4CC273",
 ]
-QUALITY_SCALE = [[i / (len(QUALITY_RAMP) - 1), c] for i, c in enumerate(QUALITY_RAMP)]
 
 #: Play timeline phase and alignment fills, ordered from shadow to highlight.
 PHASE_FILL = ["#262930", "#2e323a", "#373c45", "#414751", "#4b525d"]

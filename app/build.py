@@ -1,6 +1,6 @@
 """Precompute what the coaching interface reads: `cache/app/*.parquet`.
 
-    uv run python -m app.build                 # every table, into $kairoskit_CACHE/app
+    uv run python -m app.build                 # every table, into $KAIROSKIT_CACHE/app
     uv run python -m app.build --only shots    # one table
     uv run python -m app.build --force         # rebuild tables that exist
 
@@ -12,15 +12,16 @@ built once here from `kairoskit`. Every number a view shows is in a column of th
 | `games` / `teams` | tracked game / team |
 | `shots` | field-goal attempt with a location |
 | `archetypes` | player: exp3's shooter archetype, refitted from the aggregates |
+| `grades` | player: season Shot Quality and shot-making, percentiles within the archetype |
 | `teamstats` | team per game: box-score rates and rim/midrange shooting |
 | `typicals` | court zone: medians the Shot view compares against |
-| `quarters` | team per game per period: quality taken and allowed |
 | `timeline` | event, with a plain `label` |
 | `score` | made shot or free throw: the team, its points and the frame it lands |
 | `chances` | chance: clock, points, phase runs, alignment segments, actions |
 | `frames/{gameId}` | player per frame at `PLAYBACK_HZ`, oriented |
 | `release` | player per shot at the release, with motion and time to the shooter |
 | `similar` | set: its `SIMILAR_K` nearest sets by `set_distances` |
+| `story` | shot: the README's chain (the spot and what the play created, the passes, the shooter) |
 
 The archetype fit needs scikit-learn (the `analysis` group); the library
 does not import it. Tables are independent except as noted in `TABLES`, so
@@ -55,6 +56,10 @@ from kairoskit.models.space import court_zone
 from kairoskit.teamstats import box_score
 from kairoskit.teamstats import ratings as team_ratings
 from kairoskit.window import orient
+from scripts.points_lost import _draw, family_making, per_shot, shots_with_floor
+from scripts.quality_looks import QUALITY_LOOK, secondary
+from scripts.shooting_grades import archetypes, grades
+from scripts.shot_creation import created
 
 log = logging.getLogger("app.build")
 
@@ -64,19 +69,11 @@ _PLAYBACK_STEP = 2
 #: Fewest shots a zone needs for its own typicals; below it, the zone takes the
 #: medians over every shot.
 MIN_ZONE_SHOTS = 20
-#: exp3's shooter archetypes: players with this many season attempts (226; 176
-#: have 100+), drive rates shrunk toward the league's by this many pseudo-drives,
-#: and a tied Gaussian mixture of 4 on 4 principal components (BIC flat 4 to 5,
-#: k = 4 the more stable, bootstrap ARI 0.79 vs 0.72).
-ARCHETYPE_MIN_ATTEMPTS = 50
-ARCHETYPE_PRIOR = 10
-ARCHETYPE_K = ARCHETYPE_PCS = 4
 #: Nearest sets kept per set in `similar`.
 SIMILAR_K = 5
 
 #: The columns `frames` keeps, in order.
 FRAME_COLUMNS = (
-    "possessionId",
     "chanceId",
     "period",
     "frameIdx",
@@ -217,130 +214,15 @@ class Build:
     # ------------------------------------------------------------- archetypes
 
     def archetypes(self) -> pl.DataFrame:
-        """exp3's shooter archetypes, refitted: `playerId`, `archetype`,
-        `confidence`. Style shares from the 293-game aggregates (where, how and
-        how often a player shoots, drives and runs picks, no efficiency), PCA to
-        `ARCHETYPE_PCS`, a tied Gaussian mixture of `ARCHETYPE_K`, named by
-        profile. Players under `ARCHETYPE_MIN_ATTEMPTS` are `low volume`."""
-        from sklearn.decomposition import PCA
-        from sklearn.mixture import GaussianMixture
-        from sklearn.preprocessing import StandardScaler
+        """exp3's shooter archetypes, refitted from the aggregates: `playerId`,
+        `archetype`, `confidence` (`scripts/shooting_grades.archetypes`)."""
+        return archetypes(self.season)
 
-        agg = self.season.aggregates
-        canonical = self.season.players.select(player_id="playerId", pid="canonicalId")
-
-        def per_player(table: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
-            # `total` rows (traded players) would count a player twice.
-            return (
-                table.filter(pl.col("team_name") != "total")
-                .join(canonical, on="player_id", how="left")
-                .with_columns(pid=pl.coalesce("pid", "player_id"))
-                .group_by("pid")
-                .agg(pl.col(columns).sum())
-            )
-
-        zones = {
-            "rim": "zone_restricted_area",
-            "paint": "zone_paint_non_ra",
-            "mid": "zone_mid_range",
-            "corner3": "zone_corner_3",
-            "arc3": "zone_above_break_3",
-        }
-        ends = {
-            "Kickout": "end_type_kickout_count",
-            "Pullup": "end_type_pullup_count",
-            "RimFinish": "end_type_shot_near_basket_count",
-            "Dump": "end_type_interior_pass_count",
-        }
-        shots = agg.shots.with_columns(
-            distanceSum=pl.col("avg_attempts_distance") * pl.col("attempts")
-        )
-        table = (
-            per_player(
-                shots,
-                [
-                    "games_played",
-                    "attempts",
-                    "cns_attempts",
-                    "od_attempts",
-                    "contested_attempts",
-                    "distanceSum",
-                    *[z + "_attempts" for z in zones.values()],
-                ],
-            )
-            .join(
-                per_player(
-                    agg.drives, ["total_drives", "blowby_count", *ends.values()]
-                ),
-                on="pid",
-                how="left",
-            )
-            .join(
-                per_player(agg.picks, ["handler_total_picks", "screener_total_picks"]),
-                on="pid",
-                how="left",
-            )
-            .fill_null(0)
-            .filter(pl.col("attempts") >= ARCHETYPE_MIN_ATTEMPTS)
-            .sort("pid")
-        )
-
-        def shrunk(count: str) -> pl.Expr:
-            league = table[count].sum() / table["total_drives"].sum()
-            return (pl.col(count) + ARCHETYPE_PRIOR * league) / (
-                pl.col("total_drives") + ARCHETYPE_PRIOR
-            )
-
-        att = pl.col("attempts")
-        style = table.select(
-            **{f"{k}Share": pl.col(v + "_attempts") / att for k, v in zones.items()},
-            avgDistance=pl.col("distanceSum") / att,
-            cnsShare=pl.col("cns_attempts") / att,
-            odShare=pl.col("od_attempts") / att,
-            contestedShare=pl.col("contested_attempts") / att,
-            shotsPerGame=att / pl.col("games_played"),
-            drivesPerShot=pl.col("total_drives") / att,
-            handlerPicksPerShot=pl.col("handler_total_picks") / att,
-            screenerPicksPerShot=pl.col("screener_total_picks") / att,
-            blowbyRate=shrunk("blowby_count"),
-            **{f"drive{k}": shrunk(v) for k, v in ends.items()},
-        )
-        X = StandardScaler().fit_transform(style.to_numpy())
-        Z = PCA(ARCHETYPE_PCS, random_state=0).fit_transform(X)
-        gmm = GaussianMixture(
-            ARCHETYPE_K, covariance_type="tied", n_init=10, random_state=0
-        ).fit(Z)
-        probs = gmm.predict_proba(Z)
-        labels = probs.argmax(1)
-        # Names follow the profile, not the cluster number, so they survive a refit.
-        profile = (
-            style.with_columns(cluster=pl.Series(labels))
-            .group_by("cluster")
-            .agg(pl.all().mean())
-        )
-        names = {
-            profile.sort("screenerPicksPerShot")["cluster"][-1]: "rim big",
-            profile.sort("handlerPicksPerShot")["cluster"][-1]: "lead guard",
-        }
-        rest = profile.filter(~pl.col("cluster").is_in(list(names))).sort("odShare")
-        names[rest["cluster"][-1]] = "scoring wing"
-        names[rest["cluster"][0]] = "spot-up forward"
-        fitted = pl.DataFrame(
-            {
-                "pid": table["pid"],
-                "archetype": [names[c] for c in labels],
-                "confidence": probs.max(1),
-            }
-        )
-        return (
-            self.season.players.select(
-                "playerId", pid=pl.coalesce("canonicalId", "playerId")
-            )
-            .join(fitted, on="pid", how="left")
-            .with_columns(pl.col("archetype").fill_null("low volume"))
-            .select("playerId", "archetype", "confidence")
-            .sort("playerId")
-        )
+    def grades(self) -> pl.DataFrame:
+        """Season shooting grades: Shot Quality and shot-making per player over the
+        293-game aggregates, percentiles within the archetype
+        (`scripts/shooting_grades.grades`)."""
+        return grades(self.season)
 
     # ------------------------------------------------------------------ shots
 
@@ -525,28 +407,6 @@ class Build:
                 filled.select(order),
                 overall.with_columns(pooled=pl.lit(False)).select(order),
             ]
-        )
-
-    def quarters(self) -> pl.DataFrame:
-        """Quality taken and allowed, per team per game per period, for the Game
-        view's line: `taken`, `allowed` (mean `shotQuality`), `takenShots`,
-        `allowedShots`, and `typical`, the mean over every shot of that period in
-        every game."""
-        shots = self.read("shots").filter(pl.col("shotQuality").is_not_null())
-        taken = shots.group_by("gameId", "period", teamId="offTeamId").agg(
-            taken=pl.col("shotQuality").mean(), takenShots=pl.len()
-        )
-        allowed = shots.group_by("gameId", "period", teamId="defTeamId").agg(
-            allowed=pl.col("shotQuality").mean(), allowedShots=pl.len()
-        )
-        typical = shots.group_by("period").agg(typical=pl.col("shotQuality").mean())
-        return (
-            taken.join(
-                allowed, on=["gameId", "period", "teamId"], how="full", coalesce=True
-            )
-            .join(typical, on="period", how="left")
-            .with_columns(pl.col("takenShots", "allowedShots").fill_null(0))
-            .sort("gameId", "teamId", "period")
         )
 
     # --------------------------------------------------------------- timeline
@@ -765,13 +625,13 @@ class Build:
     def frames(self) -> None:
         """`frames/{gameId}.parquet`: every player on every `_PLAYBACK_STEP`-th
         frame, oriented, with the ball attached, in `FRAME_COLUMNS`, plus two
-        model columns for the Play view, both null out of play: `ballPressure`
-        on every row, the strongest `Matchups.pressure` on the ball handler; and
+        model columns for the Play view: `ballPressure` on every row, the strongest `Matchups.pressure` on the ball handler; and
         `laneOpen` on the handler's teammates, no defender beats a pass to any
         point of the lane (`Control.lane_interception`). Both are computed on
         every tracking frame, so velocity and smoothing see 25 Hz, then thinned.
-        Frames in no possession are dropped by `orient`; the Play view never
-        needs them. Written per game, so no two games' tracking is held at once."""
+        Only frames in play and in a chance are kept, the only ones the Play
+        view replays (dead clock is 28% of frames). Written per game, so no two
+        games' tracking is held at once."""
         folder = self.out / "frames"
         folder.mkdir(exist_ok=True)
         for game_id in self.season.game_ids:
@@ -802,7 +662,11 @@ class Build:
                 )
             )
             (
-                oriented.filter(pl.col("frameIdx") % _PLAYBACK_STEP == 0)
+                oriented.filter(
+                    pl.col("frameIdx") % _PLAYBACK_STEP == 0,
+                    pl.col("inPlay"),
+                    pl.col("chanceId").is_not_null(),
+                )
                 .select(*FRAME_COLUMNS)
                 .with_columns(pl.col("jersey").cast(pl.String))
                 .join(pressure, on=["period", "frameIdx"], how="left")
@@ -906,6 +770,89 @@ class Build:
             .sort("setId", "rank")
         )
 
+    # ------------------------------------------------------------------ story
+
+    def story(self) -> pl.DataFrame:
+        """The README's chain, one row per box-score attempt with a `shotQuality`:
+
+        - `baseline` (an average shot's quality from the same spot, held out by game) and `created`
+          (`shotQuality` - `baseline`), `play` (`scripts/shot_creation.created`);
+        - `assisterId` / `assisterName`, `assistFrom` / `assistTo`, `secondId` / `secondName`,
+          `beforeFrom` / `beforeTo`, `assistStart` / `beforeStart` (the frames they were thrown): the
+          assisting pass and the pass before it, attack-normalised
+          (`scripts/quality_looks.secondary`);
+        - `hiddenAssist`: set up by a pass, missed, and at least `QUALITY_LOOK` likely to go in: a good pass
+          the box score never credits;
+        - `rank` and `floor`: the shooter's rank and the five attackers' `playerId`s, best first, by season
+          shot-making for this zone family (`scripts/points_lost.per_shot`);
+        - the shooter's season (`grades`): `seasonAttempts`, `seasonFg`, `seasonQuality` (the mean quality of
+          their attempts), `makingLo` / `makingHi` (90% interval of shot-making), `makingPct`,
+          `makingPctLo`, `makingPctHi` (percentiles within the archetype).
+        """
+        s, t = self.season, self.handle
+        made = created(s).select("shotId", "q", "baseline", "created", "play")
+        rank = per_shot(shots_with_floor(s), _draw(family_making(s), None)).select(
+            "shotId", "rank", "floor"
+        )
+        looks = t.field_goal_attempts.select(
+            shotId="id",
+            possessionId="possessionId",
+            shooterId="shooterId",
+            shotFrame=pl.col("startFrame").cast(pl.Int64),
+            outcome="outcome",
+        )
+        passes = secondary(t, looks.drop("outcome")).select(
+            "shotId",
+            "assisterId",
+            "assistFrom",
+            "assistTo",
+            "assistStart",
+            "secondId",
+            "beforeFrom",
+            "beforeTo",
+            "beforeStart",
+        )
+        canonical = s.players.select(
+            shooterId="playerId", pid=pl.coalesce("canonicalId", "playerId")
+        )
+        grade = self.read("grades").select(
+            "pid",
+            "makingPct",
+            "makingPctLo",
+            "makingPctHi",
+            "makingLo",
+            "makingHi",
+            seasonAttempts="attempts",
+            seasonFg="fg",
+            seasonQuality="shotQuality",
+        )
+        return (
+            made.join(rank, on="shotId", how="left")
+            .join(passes, on="shotId", how="left")
+            .join(
+                self.players.select(assisterId="playerId", assisterName="name"),
+                on="assisterId",
+                how="left",
+            )
+            .join(
+                self.players.select(secondId="playerId", secondName="name"),
+                on="secondId",
+                how="left",
+            )
+            .join(
+                looks.select("shotId", "shooterId", "outcome"), on="shotId", how="left"
+            )
+            .join(canonical, on="shooterId", how="left")
+            .join(grade, on="pid", how="left")
+            .with_columns(
+                hiddenAssist=pl.col("assisterId").is_not_null()
+                & ~pl.col("outcome")
+                & (pl.col("q") >= QUALITY_LOOK)
+            )
+            .drop("shooterId", "pid", "outcome", "q")
+            .sort("shotId")
+        )
+
 
 #: Every table, in build order: each depends only on the ones before it.
 TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
@@ -913,16 +860,17 @@ TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "teams": Build.teams,
     "players": Build.players_by_game,
     "archetypes": Build.archetypes,
+    "grades": Build.grades,
     "shots": Build.shots,
     "teamstats": Build.teamstats,
     "typicals": Build.typicals,
-    "quarters": Build.quarters,
     "timeline": Build.timeline,
     "score": Build.score,
     "chances": Build.chances,
     "frames": Build.frames,
     "release": Build.release,
     "similar": Build.similar,
+    "story": Build.story,
 }
 
 
@@ -971,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Build the coaching interface's tables."
     )
     parser.add_argument(
-        "--cache", help="kairoskit cache; default: $kairoskit_CACHE or ./cache"
+        "--cache", help="kairoskit cache; default: $KAIROSKIT_CACHE or ./cache"
     )
     parser.add_argument("--out", help="where to write; default: <cache>/app")
     parser.add_argument(

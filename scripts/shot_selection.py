@@ -38,6 +38,9 @@ LAG = 1  # seconds: a shot passes up being a possession still alive this much la
 DRAWS = 300  # bootstrap draws, resampling whole possessions
 CLOCK_BINS = ["20–24", "16–20", "12–16", "8–12", "4–8", "0–4"]  # as the clock runs down
 POINTS = pl.when("three").then(3).otherwise(2)
+BLUE, ORANGE, INK, INK_2, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e5e5e5"
+#: Fewest shots a family or play needs to be drawn.
+MIN_GROUP_SHOTS = 40
 
 
 # ------------------------------------------------------------------ points and the clock
@@ -236,6 +239,58 @@ def shots_at_release(t: Tracked) -> tuple[pl.DataFrame, pl.DataFrame]:
     return shots, labels
 
 
+def plays(t: Tracked) -> pl.DataFrame:
+    """`id`, `family` (exp6's five types of shot) and `play`: how the shooter got this shot, one per shot, the
+    first that applies in this order: putback, transition, post-up, isolation, own drive, pick (as handler or
+    as screener), off-ball screen, kick-out from the paint, other catch."""
+    attempts = t.shots.filter(pl.col("shotQuality").is_not_null())
+    ctx = ShotFeatures(t, attempts).table("context", "tempo")
+    kind = pl.col("complexShotType")
+    family = (
+        pl.when(kind.is_in(["layup", "dunk", "tip", "lob"]))
+        .then(pl.lit("rim finish"))
+        .when(kind.is_in(["floater", "hook", "leaner", "postFadeaway"]))
+        .then(pl.lit("floater, hook"))
+        .when(pl.col("three") & pl.col("catchAndShoot").fill_null(False))
+        .then(pl.lit("catch-and-shoot three"))
+        .when(pl.col("three"))
+        .then(pl.lit("pull-up three"))
+        .when(kind.is_not_null() & (kind != "heave"))
+        .then(pl.lit("two-point jumper"))
+    )
+    play = (
+        pl.when(pl.col("chanceStart").is_in(["FGORB", "FTORB"]))
+        .then(pl.lit("putback"))
+        .when(pl.col("transition").fill_null(False))
+        .then(pl.lit("transition"))
+        .when(pl.col("postUp"))
+        .then(pl.lit("post-up"))
+        .when(pl.col("isolation"))
+        .then(pl.lit("isolation"))
+        .when(pl.col("shooterDrove"))
+        .then(pl.lit("own drive"))
+        .when(pl.col("shooterInPick") == "handler")
+        .then(pl.lit("pick, handler"))
+        .when(pl.col("shooterInPick") == "screener")
+        .then(pl.lit("pick, roll or pop"))
+        .when(pl.col("offScreen"))
+        .then(pl.lit("off-ball screen"))
+        .when(pl.col("kickOut"))
+        .then(pl.lit("kick-out from the paint"))
+        .when(pl.col("passDistance").is_not_null())
+        .then(pl.lit("other catch"))
+    )
+    return ctx.join(
+        attempts.select(
+            shotId="id",
+            complexShotType="complexShotType",
+            three="three",
+            catchAndShoot="catchAndShoot",
+        ),
+        on="shotId",
+    ).select(id="shotId", family=family, play=play)
+
+
 # ------------------------------------------------------------------ summaries
 
 
@@ -283,19 +338,16 @@ def summarise(shots: pl.DataFrame, a: pl.DataFrame, by: str) -> pl.DataFrame:
     return pl.DataFrame(rows).with_columns(pl.col(pl.Float64).round(3))
 
 
-def figure(table: pl.DataFrame) -> None:
+def _by_clock(ax, table: pl.DataFrame) -> None:
     """The shot taken against carrying on, by shot clock; the gap is the selection value."""
     t = table.filter(pl.col("clockBin").is_in(CLOCK_BINS)).sort(
         pl.col("clockBin").replace_strict({b: i for i, b in enumerate(CLOCK_BINS)})
     )
     xs = np.arange(t.height)
-    fig, ax = plt.subplots(figsize=(7.5, 4.2))
-    ax.fill_between(
-        xs, t["carryOn"], t["shot"], color="#2a78d6", alpha=0.12, linewidth=0
-    )
+    ax.fill_between(xs, t["carryOn"], t["shot"], color=BLUE, alpha=0.12, linewidth=0)
     for column, color, name in (
-        ("shot", "#2a78d6", "the shot taken"),
-        ("carryOn", "#eb6834", "carrying on instead"),
+        ("shot", BLUE, "the shot taken"),
+        ("carryOn", ORANGE, "carrying on instead"),
     ):
         ax.plot(
             xs, t[column], color=color, lw=2, marker="o", ms=8, mec="white", label=name
@@ -307,26 +359,110 @@ def figure(table: pl.DataFrame) -> None:
             ha="center",
             va="center",
             fontsize=8,
-            color="#333",
+            color=INK,
         )
         ax.annotate(
-            f"{row['shots']} shots", (x, 0.55), ha="center", color="#6b6b6b", fontsize=8
+            f"{row['shots']} shots", (x, 0.55), ha="center", color=INK_2, fontsize=8
         )
     ax.set_xticks(xs, t["clockBin"])
     ax.set_xlim(-0.6, len(xs) - 0.4)
-    ax.set_xlabel("shot clock at release (s)")
-    ax.set_ylabel("expected points")
+    ax.set_xlabel("shot clock at release (s)", color=INK)
+    ax.set_ylabel("expected points", color=INK)
     ax.set_ylim(0.5, 1.6)
-    ax.grid(axis="y", color="#e5e5e5")
+    ax.grid(axis="y", color=GRID)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="upper right")
     ax.set_title(
-        "Late shots are worse shots, not worse choices: playing on falls too",
+        "A. Late shots are worse shots, not worse choices",
         loc="left",
         fontsize=11,
+        color=INK,
     )
+
+
+def _by_play(ax, families: pl.DataFrame, plays: pl.DataFrame, overall: float) -> None:
+    """Selection value with its 95% interval, per type of shot and per play, ranked within each block."""
+    rows: list[tuple[str, dict | None]] = []
+    for title, table, key in (
+        ("type of shot", families, "family"),
+        ("how the shot came", plays, "play"),
+    ):
+        rows.append((title, None))
+        for r in (
+            table.filter(pl.col("shots") >= MIN_GROUP_SHOTS)
+            .sort("selection", descending=True)
+            .iter_rows(named=True)
+        ):
+            rows.append((r[key], r))
+    ys = np.arange(len(rows))[::-1]
+    for y, (name, r) in zip(ys, rows):
+        if r is None:
+            ax.annotate(
+                name.upper(),
+                (0, y),
+                xycoords=("axes fraction", "data"),
+                xytext=(-8, 0),
+                textcoords="offset points",
+                ha="right",
+                va="center",
+                fontsize=8,
+                color=INK_2,
+                fontweight="bold",
+            )
+            continue
+        ax.plot([r["low"], r["high"]], [y, y], color=BLUE, lw=2, solid_capstyle="round")
+        ax.plot(r["selection"], y, "o", color=BLUE, ms=8, mec="white", mew=1.5)
+        ax.annotate(
+            f"{r['selection']:+.2f}",
+            (r["high"], y),
+            xytext=(6, 0),
+            textcoords="offset points",
+            va="center",
+            fontsize=8,
+            color=INK,
+        )
+    labels = [f"{n} ({r['shots']})" if r else "" for n, r in rows]
+    ax.set_yticks(ys, labels, fontsize=9, color=INK)
+    ax.tick_params(axis="y", length=0)
+    ax.axvline(0, color=INK_2, lw=0.8)
+    ax.axvline(overall, color=INK_2, lw=0.8, ls="--")
+    ax.annotate(
+        f"all shots {overall:+.2f}",
+        (overall, ys[0] + 0.6),
+        ha="center",
+        fontsize=8,
+        color=INK_2,
+    )
+    ax.set_ylim(ys[-1] - 0.7, ys[0] + 1.2)
+    ax.set_xlabel("selection value: the shot minus carrying on (points)", color=INK)
+    ax.grid(axis="x", color=GRID)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.set_title("B. Shots off a pass pay most", loc="left", fontsize=11, color=INK)
+
+
+def figure(
+    by_clock: pl.DataFrame, families: pl.DataFrame, plays: pl.DataFrame, overall: float
+) -> None:
+    """Figure 1: (A) the shot against carrying on by shot clock; (B) selection value by type of shot and play."""
+    fig, (left, right) = plt.subplots(
+        1, 2, figsize=(13, 5.2), gridspec_kw={"width_ratios": [1.15, 1], "wspace": 0.55}
+    )
+    _by_clock(left, by_clock)
+    _by_play(right, families, plays, overall)
     FIGURE.parent.mkdir(exist_ok=True)
     fig.savefig(FIGURE, dpi=150, bbox_inches="tight")
+
+
+def selection_by_zone(t: Tracked) -> pl.DataFrame:
+    """Figure 2 (A): the shot against carrying on, per zone, with its 95% interval (`summarise`): `zone`,
+    `shots`, `selection`, `low`, `high`, in points per shot. Shots with a running clock, as in `main`."""
+    points = scoring(t)
+    a = alive(t, points)
+    shots = shot_values(t, *shots_at_release(t), points).filter(pl.col("clock") > 0)
+    shots = shots.with_columns(
+        carryOn=pl.Series(carry_on(shots, carry_on_curves(a)))
+    ).with_columns(selection=pl.col("shotValue") - pl.col("carryOn"))
+    return summarise(shots, a, "zone")
 
 
 def main() -> None:
@@ -341,7 +477,9 @@ def main() -> None:
     running = running.with_columns(
         carryOn=pl.Series(carry_on(running, carry_on_curves(a)))
     )
-    running = running.with_columns(selection=pl.col("shotValue") - pl.col("carryOn"))
+    running = running.with_columns(
+        selection=pl.col("shotValue") - pl.col("carryOn")
+    ).join(plays(t), on="id", how="left")
     print(
         f"{running.height} of {shots.height} shots with a running shot clock | shot {running['shotValue'].mean():.3f}, "
         f"carrying on {running['carryOn'].mean():.3f}, selection {running['selection'].mean():+.3f}; "
@@ -364,7 +502,11 @@ def main() -> None:
                 "contestLevel",
             ).sort("selection")
         )
-    figure(by_clock)
+        by_family = summarise(running.drop_nulls("family"), a, "family")
+        by_play = summarise(running.drop_nulls("play"), a, "play")
+        print(by_family.sort("selection", descending=True))
+        print(by_play.sort("selection", descending=True))
+    figure(by_clock, by_family, by_play, float(running["selection"].mean()))
     print(f"figure: {FIGURE}")
 
 

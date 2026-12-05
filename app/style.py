@@ -14,7 +14,9 @@ _CSS = f"""
 html, body, .stApp {{ font-family: {palette.FONT}; }}
 .stApp {{ background: {palette.PAGE}; }}
 [data-testid="stHeader"] {{ background: transparent; }}
-.block-container {{ padding-top: 1.1rem; padding-bottom: 2rem; max-width: 1800px; }}
+.block-container {{
+  padding: 1.1rem 1.5rem 2rem; max-width: 1800px;
+}}
 
 h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   font-family: {palette.FONT_DISPLAY}; font-weight: 600; letter-spacing: .01em;
@@ -25,7 +27,7 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 /* The game banner: scoreboard over the game-flow line, as one card. The gap
    keeps the line clear of the team names (Streamlit pulls markdown up 1rem). */
 .st-key-game-banner {{
-  gap: .6rem; padding: .2rem .3rem .3rem; background: {palette.SURFACE};
+  gap: 0; padding: .2rem .3rem .3rem; background: {palette.SURFACE};
   border: 1px solid {palette.GRID}; border-radius: 4px;
 }}
 .st-key-game-banner .matchup-scoreboard {{ border: 0; margin-bottom: .6rem; }}
@@ -77,7 +79,7 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   display: flex; flex-direction: column; min-width: 0;
 }}
 .matchup-team-identity small {{
-  color: {palette.MUTED}; font-size: .58rem; font-weight: 600; letter-spacing: .1em;
+  color: {palette.MUTED}; font-size: .72rem; font-weight: 600; letter-spacing: .1em;
 }}
 .matchup-team-identity strong {{
   overflow: hidden; color: {palette.INK}; font: 600 .83rem {palette.FONT_DISPLAY};
@@ -115,9 +117,10 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 }}
 .play-matchup-action small {{ color: {palette.INK_SECONDARY}; font-size: .75rem; }}
 
-/* Shot view: four tiles upfront, then the "why" and "better shot" cards. */
+/* Shot view: three tiles upfront, then the expected points, similar shots,
+   pass and shooter cards. */
 .shot-tiles {{
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem;
   margin-bottom: .6rem;
 }}
 .shot-tile {{
@@ -130,6 +133,13 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   text-transform: uppercase;
 }}
 .shot-tile strong {{ color: {palette.INK}; font: 600 2.1rem/1.05 {palette.FONT_DISPLAY}; }}
+.shot-result {{
+  margin-left: .6rem; padding: .1rem .45rem; border-radius: 3px; vertical-align: middle;
+  font: 600 .9rem {palette.FONT_DISPLAY}; font-style: normal; letter-spacing: .04em;
+  color: {palette.PAGE};
+}}
+.shot-result.made {{ background: {palette.US}; }}
+.shot-result.missed {{ background: {palette.MUTED}; }}
 .shot-tile span {{ color: {palette.INK_SECONDARY}; font-size: .75rem; }}
 .shot-card {{
   padding: .65rem .8rem; margin-bottom: .6rem; background: {palette.SURFACE};
@@ -140,59 +150,151 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 .shot-card .down {{ color: {palette.QUALITY_RAMP[0]}; }}
 .why-kind {{ color: {palette.INK}; font: 600 .95rem {palette.FONT_DISPLAY}; }}
 .why-strip {{ display: block; width: 100%; height: auto; margin: .3rem 0 .2rem; }}
-.why-verdict {{ margin-bottom: .6rem; color: {palette.INK_SECONDARY}; font-size: .82rem; }}
-.why-verdict strong {{ font: 600 1.15rem {palette.FONT_DISPLAY}; }}
 .why-facts {{ display: flex; flex-wrap: wrap; gap: .35rem; }}
 .why-fact {{
   padding: .1rem .45rem; border-radius: 3px; background: {palette.RAISED};
   font-size: .72rem; color: {palette.INK_SECONDARY};
 }}
-.look-verdict {{ display: flex; align-items: baseline; gap: .5rem; margin-bottom: .45rem; }}
-.look-verdict strong {{ color: {palette.INK}; font: 600 1.6rem/1 {palette.FONT_DISPLAY}; }}
-.look-verdict span {{ color: {palette.INK_SECONDARY}; font-size: .82rem; }}
-.looks {{ display: flex; flex-direction: column; gap: .25rem; padding: 0; margin: 0; list-style: none; }}
-.looks li {{
-  display: grid; grid-template-columns: minmax(0, 1fr) auto 4rem; gap: .5rem;
-  align-items: baseline; margin: 0; padding: .25rem .5rem;
-  border: 1px solid {palette.GRID}; border-radius: 3px;
+.ep-row {{
+  display: grid; grid-template-columns: 4.2rem minmax(0, 1fr) 3rem; gap: .6rem;
+  align-items: center; height: 1.7rem;
 }}
-.looks li.better {{ border-color: {palette.US}; }}
-.looks li span {{
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: {palette.INK}; font: 600 .82rem {palette.FONT_DISPLAY};
+.ep-row span {{ color: {palette.INK_SECONDARY}; font-size: .8rem; }}
+.ep-row strong {{
+  text-align: right; color: {palette.INK}; font: 600 1.1rem {palette.FONT_DISPLAY};
 }}
-.looks li strong {{ color: {palette.INK}; font: 600 1rem {palette.FONT_DISPLAY}; }}
-.looks li em {{ color: {palette.MUTED}; font-size: .7rem; font-style: normal; text-align: right; }}
-.looks li em.open {{ color: {palette.US}; }}
+.ep-track {{ position: relative; height: 12px; }}
+.ep-track i {{ position: absolute; top: 0; height: 12px; border-radius: 3px; }}
+.ep-total {{ margin-top: .2rem; padding-top: .2rem; border-top: 1px solid {palette.GRID}; }}
+.pass-head {{ display: flex; justify-content: space-between; align-items: baseline; }}
+.pass-when {{ color: {palette.MUTED}; font-size: .68rem; }}
+.pass-row {{
+  display: grid; grid-template-columns: minmax(0, 1fr) 3rem; gap: .5rem;
+  align-items: center; height: 1.7rem;
+}}
+.pass-row span {{ color: {palette.INK}; font: 600 .9rem {palette.FONT_DISPLAY}; }}
+.pass-tag {{
+  display: inline-block; margin-top: .35rem; padding: .1rem .5rem; border-radius: 3px;
+  border: 1px solid {palette.US}; color: {palette.US}; font: 600 .75rem {palette.FONT_DISPLAY};
+  letter-spacing: .04em; text-transform: uppercase;
+}}
+.pass-row strong {{ text-align: right; color: {palette.INK}; font: 600 1.1rem {palette.FONT_DISPLAY}; }}
+.floor {{ display: flex; flex-direction: column; gap: .15rem; margin: 0; padding: 0; list-style: none; }}
+.floor li {{
+  display: flex; align-items: center; gap: .6rem; margin: 0; padding: .15rem .4rem;
+  border-radius: 3px; color: {palette.INK_SECONDARY}; font: 600 .9rem {palette.FONT_DISPLAY};
+}}
+.floor li b {{ width: 1rem; color: {palette.MUTED}; font-weight: 600; }}
+.floor li.me {{ background: {palette.RAISED}; color: {palette.INK}; box-shadow: inset 3px 0 0 {palette.BALL}; }}
+.season-line {{ display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; }}
+.season-line span {{ color: {palette.INK_SECONDARY}; font-size: .82rem; }}
+.season-line strong {{ color: {palette.INK}; font: 600 1.25rem {palette.FONT_DISPLAY}; }}
+.season-line em {{
+  margin-left: auto; font: 600 1.05rem {palette.FONT_DISPLAY}; font-style: normal;
+  color: {palette.INK};
+}}
+.season-line em.up {{ color: {palette.US}; }}
+.season-line em.down {{ color: {palette.QUALITY_RAMP[0]}; }}
 
 /* The game strip: an HTML card under an invisible full-size button. */
 .game-card {{
-  display: flex; flex-direction: column; gap: .15rem; padding: .35rem .45rem;
+  display: flex; flex-direction: column; gap: 0; padding: .2rem .4rem;
   background: {palette.SURFACE}; border: 1px solid {palette.GRID}; border-radius: 4px;
   transition: border-color .12s, background .12s;
 }}
 .game-card.lit {{ background: {palette.RAISED}; border-color: {palette.US}; }}
 .game-card small {{
-  color: {palette.MUTED}; font: 600 .62rem {palette.FONT}; letter-spacing: .06em;
+  color: {palette.MUTED}; font: 600 .56rem/1.2 {palette.FONT}; letter-spacing: .06em;
   text-transform: uppercase;
 }}
 .game-card-team {{ display: flex; align-items: center; justify-content: space-between; }}
 .game-card-team img, .game-card-team .team-logo-fallback {{
-  width: 20px; height: 20px; object-fit: contain;
+  width: 16px; height: 16px; object-fit: contain;
 }}
 .game-card-team strong {{
-  color: {palette.INK_SECONDARY}; font: 600 .95rem {palette.FONT_DISPLAY};
+  color: {palette.INK_SECONDARY}; font: 600 .85rem/1.25 {palette.FONT_DISPLAY};
   font-variant-numeric: tabular-nums;
 }}
 .game-card-team strong.won {{ color: {palette.INK}; }}
 .game-card.lit .game-card-team strong.won {{ color: {palette.US}; }}
 [class*="st-key-gamecard-"] {{ position: relative; gap: 0; }}
 [class*="st-key-gamecard-"]:hover .game-card:not(.lit) {{ border-color: {palette.AXIS}; background: {palette.RAISED}; }}
-/* Play view: the layer chips sit inside the replay's box, on its surface. */
+/* Game view: each shot chart's panel, its controls a header row right on top
+   of the court. The filter as small-caps tabs, team stats as a text link. */
+[class*="st-key-shot-panel-"] {{
+  gap: 0; background: {palette.SURFACE}; border-radius: 4px; padding: .35rem .8rem 0;
+}}
+[class*="st-key-shot-results"] button[data-variant="segmented_control"] {{
+  min-height: 0; height: 26px; padding: 0 .7rem; background: transparent;
+  border: 0; border-radius: 0; border-bottom: 2px solid {palette.GRID};
+  color: {palette.MUTED};
+}}
+[class*="st-key-shot-results"] button[data-variant="segmented_control"][aria-checked="true"] {{
+  background: transparent; border-bottom-color: {palette.US}; color: {palette.INK};
+}}
+[class*="st-key-shot-results"] button[data-variant="segmented_control"]:hover {{ color: {palette.INK}; }}
+[class*="st-key-shot-results"] button p,
+[class*="st-key-stats-link-"] button p {{
+  display: block; margin: 0; font: 600 .62rem/1 {palette.FONT}; letter-spacing: .1em;
+  text-transform: uppercase;
+}}
+[class*="st-key-stats-link-"] .stButton > button {{
+  display: flex; align-items: center;
+  min-height: 0; height: 26px; padding: 0 .2rem; background: transparent; border: 0;
+  color: {palette.INK_SECONDARY};
+}}
+[class*="st-key-stats-link-"] .stButton > button:hover {{ color: {palette.US}; }}
+[class*="st-key-stats-link-"] button p {{ display: flex; align-items: center; }}
+[class*="st-key-stats-link-"] button p::after {{
+  margin-left: .35rem; font-size: 1.15rem; font-weight: 400; letter-spacing: 0;
+}}
+[class*="st-key-stats-link-show"] button p::after {{ content: "›"; }}
+[class*="st-key-stats-link-hide"] button p::after {{ content: "✕"; font-size: .8rem; }}
+/* The quarter names under the momentum chart, as buttons: plain labels, the
+   one shown lit. */
+[class*="st-key-quarter-"] .stButton button {{
+  min-height: 0; height: 18px; padding: 0; background: transparent; border: 0;
+  color: {palette.MUTED};
+}}
+[class*="st-key-quarter-"] .stButton button:hover,
+[class*="st-key-quarter-on-"] .stButton button {{ color: {palette.US}; }}
+[class*="st-key-quarter-"] button p {{
+  margin: 0; font: 600 .62rem/1 {palette.FONT}; letter-spacing: .1em;
+}}
+/* The time window's and the picked shooter's chips after the tabs: click to clear. */
+[class*="st-key-chip-"] .stButton button {{
+  display: flex; align-items: center; min-height: 0; height: 22px; padding: 0 .55rem;
+  background: {palette.RAISED}; border: 1px solid {palette.AXIS}; border-radius: 11px;
+  color: {palette.INK};
+}}
+[class*="st-key-chip-"] .stButton button:hover {{
+  border-color: {palette.US}; color: {palette.US};
+}}
+[class*="st-key-chip-"] button p {{
+  display: flex; align-items: center; margin: 0;
+  font: 600 .62rem/1 {palette.FONT}; letter-spacing: .08em; text-transform: uppercase;
+}}
+[class*="st-key-chip-"] button p::after {{
+  content: "✕"; margin-left: .4rem; font-size: .7rem;
+}}
+/* Play view: the replay's box, and the layer switches in the empty band left of
+   the court, just above the ▶ / ❚❚ buttons, so the controls sit together. */
 .st-key-replay-box {{
+  position: relative;
   background: {palette.SURFACE}; border-radius: .5rem; padding: .6rem .6rem 0;
 }}
-.st-key-replay-box [data-testid="stButtonGroup"] {{ padding: 2px 0 .3rem; }}
+.st-key-replay-layers {{
+  position: absolute; left: 5.4rem; top: 262px; z-index: 3; width: 6.5rem;
+}}
+/* Label over its switch, so the rail fits the band at narrower widths too. */
+.st-key-replay-layers label {{
+  flex-direction: column-reverse; align-items: flex-start; gap: .3rem;
+}}
+.st-key-replay-layers [data-testid="stWidgetLabel"] p,
+.st-key-replay-layers label p {{
+  color: {palette.INK_SECONDARY}; font: 600 .62rem {palette.FONT};
+  letter-spacing: .1em; text-transform: uppercase;
+}}
 [class*="st-key-gamecard-"] .stElementContainer:has(.stButton) {{
   position: absolute; inset: 0; z-index: 2; margin: 0;
 }}
@@ -216,13 +318,14 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   font: 600 .66rem {palette.FONT_DISPLAY}; font-variant-numeric: tabular-nums;
 }}
 
-/* Team stats over the lower half of the shot chart (`CHART_HEIGHT`, 600 px, in
-   app/views/game.py), away from the hoop where most shots are: pulled up by its
-   own height plus Streamlit's gap between elements, so the chart keeps its size
-   underneath. */
+/* Team stats over the lower 300 px of the shot chart (`CHART_HEIGHT` in
+   app/views/game.py), away from the hoop where most shots are: pinned to the
+   bottom of the chart's panel (`st-key-shot-panel-`), inside its padding, so
+   the chart keeps its size underneath. */
+[class*="st-key-shot-panel-"] {{ position: relative; }}
 .stats-overlay {{
-  position: relative; z-index: 5; box-sizing: border-box;
-  height: 300px; margin-top: calc(-300px - 1rem); overflow-y: auto;
+  position: absolute; left: .8rem; right: .8rem; bottom: 0; z-index: 5;
+  box-sizing: border-box; height: 300px; overflow-y: auto;
   padding: .6rem .7rem; background: {palette.SURFACE}; opacity: .97;
   border: 1px solid {palette.AXIS}; border-radius: 4px;
 }}
@@ -289,55 +392,48 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 .play-log-empty {{ color: {palette.MUTED}; font-size: .8rem; list-style: none; }}
 
 .game-context-heading {{
-  display: flex; align-items: center; gap: .35rem; margin-bottom: .45rem;
-  color: {palette.INK}; font: 600 1rem {palette.FONT_DISPLAY};
+  display: flex; align-items: center; gap: .4rem; margin-bottom: .5rem;
+  color: {palette.INK}; font: 600 1.15rem {palette.FONT_DISPLAY};
 }}
 .game-context-heading img, .game-context-heading .team-logo-fallback {{
   width: 28px; height: 28px; flex-basis: 28px;
 }}
 .game-context-grid {{
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem;
 }}
 .game-context-stat {{
-  display: flex; flex-direction: column; gap: .12rem; min-width: 0;
-  padding: .35rem; background: {palette.RAISED}; border-radius: 3px;
+  display: flex; flex-direction: column; gap: .15rem; min-width: 0;
+  padding: .45rem .55rem; background: {palette.RAISED}; border-radius: 3px;
 }}
 .game-context-stat small {{
-  color: {palette.INK_SECONDARY}; font-size: .6rem; line-height: 1.15;
+  color: {palette.INK_SECONDARY}; font-size: .78rem; line-height: 1.15;
 }}
 .game-context-stat strong {{
-  color: {palette.INK}; font: 600 .98rem {palette.FONT_DISPLAY};
+  color: {palette.INK}; font: 600 1.35rem/1.1 {palette.FONT_DISPLAY};
 }}
 .game-context-stat > small:last-child {{
-  color: {palette.MUTED}; font-size: .58rem;
+  color: {palette.MUTED}; font-size: .72rem;
 }}
 
-.player-leaderboard {{
-  display: flex; flex-direction: column; gap: .15rem; padding: 0; margin: .2rem 0 0;
-  list-style: none;
+/* The game's shooters, this game only: a header naming the columns (FG,
+   Quality, +/-), then a row each, the columns lined up with the header. */
+.player-grade-head {{
+  display: grid; grid-template-columns: minmax(0, 1fr) 2.4rem 3rem 2.6rem; gap: .3rem;
+  margin: .15rem 0 .25rem; padding: 0 .45rem; color: {palette.MUTED};
+  font: 600 .56rem {palette.FONT}; letter-spacing: .08em; text-transform: uppercase;
 }}
-.player-grade-heading {{
-  display: flex; align-items: center; gap: .35rem; min-width: 0;
-  color: {palette.INK}; font: 600 .85rem {palette.FONT_DISPLAY};
-}}
-.player-grade-heading img, .player-grade-heading .team-logo-fallback {{
-  width: 24px; height: 24px; flex: 0 0 24px;
-}}
-.player-grade-heading strong {{
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}}
-.player-grade-label {{
-  margin: .15rem 0 .35rem; color: #fff;
-  font-size: .7rem; font-weight: 600; line-height: 1.2;
-}}
+.player-grade-head span:not(:first-child) {{ text-align: right; }}
+.player-grade-head span:first-child {{ white-space: nowrap; }}
+/* Two lines a row: the name across the top, the numbers under their headers. */
 .player-grade-row {{
-  display: grid; grid-template-columns: minmax(0, 1fr) 1.5rem;
-  align-items: center; gap: .3rem; min-height: 2rem; padding: .2rem .3rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) 2.4rem 3rem 2.6rem;
+  align-items: center; column-gap: .3rem; row-gap: 0; padding: .25rem .45rem;
   background: {palette.SURFACE}; border: 1px solid {palette.GRID}; border-radius: 4px;
 }}
 .player-grade-identity {{
-  display: flex; align-items: center; gap: .35rem; min-width: 0;
+  grid-column: 1 / -1; display: flex; align-items: center; gap: .35rem; min-width: 0;
 }}
+.player-grade-row > strong:first-of-type {{ grid-column-start: 2; }}
 .player-grade-jersey {{
   color: {palette.INK_SECONDARY}; font: 600 .68rem {palette.FONT_DISPLAY};
 }}
@@ -348,6 +444,22 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 .player-grade-value {{
   color: {palette.INK}; font: 600 .9rem {palette.FONT_DISPLAY}; text-align: right;
 }}
+.player-grade-value.up {{ color: {palette.US}; }}
+.player-grade-value.down {{ color: {palette.QUALITY_RAMP[0]}; }}
+/* Each shooter's row under an invisible button, as the game cards: click to
+   show only their shots. The picked one lit. */
+[class*="st-key-srow-"] {{ position: relative; margin-bottom: .15rem; }}
+[class*="st-key-srow-"] .stElementContainer:has(.stButton) {{
+  position: absolute; inset: 0; z-index: 2; margin: 0;
+}}
+[class*="st-key-srow-"] .stButton,
+[class*="st-key-srow-"] .stButton button {{
+  width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer;
+}}
+[class*="st-key-srow-off-"]:hover .player-grade-row {{
+  border-color: {palette.AXIS}; background: {palette.RAISED};
+}}
+.player-grade-row.lit {{ border-color: {palette.US}; background: {palette.RAISED}; }}
 
 /* Stat tiles: a label in small caps, the number in the condensed cut, the comparison under it. */
 [data-testid="stMetric"] {{
@@ -366,11 +478,16 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 [data-testid="stMetricDelta"] {{ font-size: .82rem; }}
 /* The Game view's two tiles per team, smaller. */
 [class*="st-key-team-numbers"] [data-testid="stMetric"] {{
-  padding: .4rem .65rem .35rem; margin-bottom: .3rem;
+  padding: .22rem .65rem .2rem; margin-bottom: .2rem;
 }}
+[class*="st-key-team-numbers"] [data-testid="stMetricLabel"] {{ min-height: 0; }}
 [class*="st-key-team-numbers"] [data-testid="stMetricLabel"] p {{ font-size: .6rem; }}
-[class*="st-key-team-numbers"] [data-testid="stMetricValue"] {{ font-size: 1.6rem; }}
-[class*="st-key-team-numbers"] [data-testid="stMetricDelta"] {{ font-size: .7rem; }}
+[class*="st-key-team-numbers"] [data-testid="stMetricValue"] {{
+  font-size: 1.4rem; line-height: 1.15;
+}}
+[class*="st-key-team-numbers"] [data-testid="stMetricDelta"] {{
+  font-size: .68rem; margin-top: 0;
+}}
 
 .stButton > button {{
   border-radius: 3px; border: 1px solid {palette.AXIS}; background: {palette.SURFACE};
@@ -397,6 +514,6 @@ hr {{ border-color: {palette.GRID}; }}
 def inject() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
     st.markdown(
-        '<div class="wordmark">ShotLab <span>film room</span></div>',
+        '<div class="wordmark">KAIROS <span>film room</span></div>',
         unsafe_allow_html=True,
     )

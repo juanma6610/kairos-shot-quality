@@ -516,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         "--source", help="opendata-basketball checkout; default: auto-locate"
     )
     parser.add_argument(
-        "--cache", help="cache directory; default: $kairoskit_CACHE or ./cache"
+        "--cache", help="cache directory; default: $KAIROSKIT_CACHE or ./cache"
     )
     parser.add_argument("--games", nargs="*", type=int)
     parser.add_argument(

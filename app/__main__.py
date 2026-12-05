@@ -11,10 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from kairoskit.load import season
-from kairoskit.paths import cache as locate_cache
 from app.build import Build, build
 from app.data import app_dir, missing
+from kairoskit.load import season
+from kairoskit.paths import cache as locate_cache
 
 
 def main() -> int:

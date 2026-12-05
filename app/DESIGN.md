@@ -112,46 +112,47 @@ shot; ours rebuilds two thirds of it. Colour by `shotQuality` so the chart is
 complete, and show ours beside it on the Shot view, where the disagreement is the
 interesting part.
 
-### Shot — "was this a good shot, and was there a better one?"
+### Shot — "how was this shot made?"
 
-The Play view shows what the offence ran; this view judges the shot it ended in,
-which the Play view never does.
+The Play view shows what the offence ran; this view tells the README's chain on
+one shot: the spot, the play, the pass, the shooter. Numbers and pictures only,
+no hover text.
 
-- **Four tiles upfront**, each number shown once: SkillCorner's shot quality
-  (with what the shot was), expected points, the shooter's archetype (exp3's,
-  refitted in the build from the season aggregates), and the result.
-- **Court**: half court at the release, drawn as the Play view's court: the
-  same painted floor (shared with the Game view's shot charts), its scoreboard
-  above the baseline (score before the shot, quarter and clock, shot clock),
-  its player discs with the shooter ringed in the ball's colour, the closest
+- **Header**: the shooter's name, nothing else.
+- **Three tiles**: SkillCorner's shot quality (with what the shot was, and the
+  result beside it: MADE · points, or MISSED),
+  expected points, the shooter's archetype.
+- **Court**: half court at the release, drawn as the Play view's court: its
+  scoreboard above the baseline with logos (score before the shot, quarter and
+  clock, shot clock), the shooter ringed in the ball's colour, the closest
   defender joined to the shooter, an arrow on every player moving faster than
-  1 m/s to where they would be a second later (its length in feet reads as
-  ft/s; speed on hover), and on each teammate the expected points of a typical
-  shot from their spot. Better looks ringed; open passing lanes as faint
-  funnels from the shooter, 3 ft either side at the receiver (none drawn
-  for a closed lane, `Control.lane_interception` 0.12 s before the release).
-  Team logos on the scoreboard. The control disc is gone: it confused more
-  than it showed.
-- **Against similar shots**: same zone and `complexShotType` when there are 20
-  rated, else the same zone. A dot strip of their qualities with the typical
-  marked and this shot as the big dot, then its rank and gap. Under it what was
-  seen at the release: defender distance and pressure (`pressureMax`, NBA
-  Defensive Pressure Score) against usual, and SkillCorner's contest level (green/red, as evidence, not cause: the defender's distance and
-  the gap agree in sign on 69% of shots), then dribbles, seconds on the ball
-  and the last passer (neutral; `assisted` ships only on makes, so it is
-  "· assist" on a pass, never "unassisted").
-- **Better shot?**: yes or no, then the best four teammates by
-  expected points, tagged lane cut, open or covered. The lane comes first: it
-  is *cut* when a defender beats the pass to some point of it (`laneOpen`, as
-  the dotted lines on the court). A look is *open* when, after a pass at
-  `PASS_SPEED`, their nearest defender would need longer to arrive
-  (`time_to_reach`, as `closestDefTime`) than on 75% of shots taken from that
-  zone, and *better* when also its lane is not cut and it is worth 0.1
-  expected points more than the shot taken. 12.0% of shots have one (14.8%
-  before lanes counted). On positions alone (no pass flight), 54% did:
-  off-ball players look open before the ball moves.
-- **Degrade, never crash**: 102 shots have no decoded matchups at the release,
-  mostly transition. The contest bars then read "not in play".
+  1 m/s. No passing lanes: with "Better shot?" gone they only suggested a pass
+  the data cannot back (the Play view keeps them as a layer). The assisting pass (solid) and
+  the pass before it (dashed) are drawn from where each was thrown to where it
+  was caught, with a faded disc and the passer's surname where it was thrown and
+  a dotted line wherever the ball was carried (the assister between the two
+  passes, the shooter from the catch to the release).
+- **Expected points**: bars for an average tracked shot, what the spot adds
+  (the location baseline, held out by game), what the play adds beyond the
+  spot (`created`), and this shot.
+- **Similar shots**: same zone and `complexShotType` when there are 20 rated,
+  else the same zone, as a dot strip; the tick is an average shot from this exact
+  spot, the bar from it to the big dot is what the play created. Under it the
+  release chips: defender distance and pressure against usual, contest level,
+  dribbles, seconds on the ball, the last passer when no assisting pass is found.
+- **The passes**: one row per pass, passer → receiver, and how many seconds
+  before the shot it was thrown. No xA: it is the shot quality again. A
+  *Hidden assist* tag when the shot missed but was at least 50% likely to go in.
+  Hidden when no assisting pass was found.
+- **Best at this shot on the floor**: the five attackers' surnames, best first by
+  season shot-making for this kind of shot (rim, two or three), the shooter
+  highlighted. Names only, no per-player numbers.
+- **Season**: "FG% 48% · Average quality 49%" (season FG% against the
+  mean quality of all their attempts) and a verdict: Above- or Below-average
+  shooter only when the 90% interval of the gap clears zero, else Average
+  shooter; under 100 attempts, Too few shots.
+- **Dropped**: "Better shot?". A teammate's look at the release predicts their
+  own shot at r = 0.34, too weak to call one look better than another.
 - **Link** → Play view on the shot's possession.
 
 ### Play — "what did the offence run, and what did the defence do?"
@@ -159,8 +160,9 @@ which the Play view never does.
 The unit is SkillCorner's chance, the play a coach means: a possession survives an
 offensive rebound and can hold two plays; a chance ends at the shot or turnover.
 
-- **Title**: attacking and defending teams' logos and names flank a concise
-  shot type and outcome; quarter and clock stay in the replay itself.
+- **Title**: attacking and defending teams' logos and names flank the shot in
+  the Shot view's words ("Catch-and-shoot from left corner three") and its
+  MADE · points / MISSED badge; quarter and clock stay in the replay itself.
 - **Court**: full court, the chance as a Plotly animation at 12.5 Hz (every
   second frame): ten players, the ball, one-second trails, the ball handler ringed
   in the ball's colour, dotted lines from each defender to the attacker they guard
@@ -180,7 +182,12 @@ offensive rebound and can hold two plays; a chance ends at the shot or turnover.
   event or segment to seek to it; drag the full-width time slider just below the
   lanes to scrub. One Play/Pause toggle sits above the lanes. Clicking a
   shot event opens its Shot view.
-- **Panel**: actions in order (`action_sequences`), result, and a ranked dropdown
+- **Passes**: the assist and the pass before it (from `story`, as on the Shot
+  view) are labelled in the ball's colour on the events lane and listed as
+  *Pass* and *Assist* among the actions; other passes stay quiet dots. Event
+  labels alternate above and below the lane in time order.
+- **Panel**: actions in order (`action_sequences`), result (with the shot's
+  quality, and the *Hidden assist* tag when it applies), and a ranked dropdown
   of the five nearest plays. Selecting one opens it in the Play view. Nothing on
   the panel depends on where the scrub is, so a scrub never leaves the browser.
 
@@ -205,6 +212,7 @@ to `cache/app/`, from `kairoskit`:
 | `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented; `ballPressure`, `laneOpen` (computed at 25 Hz, then thinned) |
 | `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach`; for teammates `laneOpen` |
 | `archetypes.parquet` | player | `playerId`, `archetype`, `confidence`: exp3's shooter archetypes, refitted |
+| `story.parquet` | box-score attempt with a quality | `baseline`, `created`, `play` (`scripts/shot_creation`); `assisterName`, `assistFrom`, `assistTo`, `secondName`, `beforeFrom`, `beforeTo` (`scripts/quality_looks.secondary`); `rank` on the floor (`scripts/points_lost`); the shooter's `makingPct`, `makingPctLo`, `makingPctHi`, `makingLo`, `makingHi` (`grades`) |
 | `similar.parquet` | set per neighbour | `setId`, `chanceId`, `rank`, `otherId`, `otherChanceId`, `distance`, the five nearest by `set_distances` |
 
 **Build cost** is dominated by `ShotFeatures` over ten games and the Playbook
@@ -237,7 +245,7 @@ on film is exactly what the app shows. `app/video.py`, after the three views wor
 1. `app/build.py`: `shots`, `typicals`, `timeline`, `possessions`, `games`. Assert
    the counts against DATA.md: 1,322 located attempts, 102 without matchups.
 2. Game view: shot chart, four numbers, the quarter line, click → Shot.
-3. Shot view: release frame, line, disc, four numbers, degrade rule.
+3. Shot view: release frame, passes, result badge, three tiles, the README's chain as cards.
 4. `frames/` and `release/` in the build; Play view: animation and timeline strip.
 5. `similar.parquet` and "plays like this one".
 6. `app/video.py`.

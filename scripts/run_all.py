@@ -5,6 +5,7 @@ uv run python scripts/run_all.py
 
 import logging
 import runpy
+import sys
 from pathlib import Path
 
 from kairoskit.convert import convert
@@ -21,9 +22,19 @@ def main() -> None:
     out = cache()
     convert(src, out)
     print(f"cache ready at {out.root}")
-    runpy.run_path(
-        str(Path(__file__).with_name("shot_selection.py")), run_name="__main__"
-    )
+    for script in ("shot_selection.py",):
+        runpy.run_path(str(Path(__file__).with_name(script)), run_name="__main__")
+    # the scripts that import each other run as modules, from the repo root
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    for module in (
+        "shooting_grades",
+        "shot_quality_model",
+        "shot_creation",
+        "points_lost",
+        "drive_chain",
+        "quality_looks",
+    ):
+        runpy.run_module(f"scripts.{module}", run_name="__main__")
 
 
 if __name__ == "__main__":

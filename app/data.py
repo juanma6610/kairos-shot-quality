@@ -1,6 +1,6 @@
 """The tables `app/build.py` wrote, read once per process and cached.
 
-Where: `$kairoskit_APP_DIR`, else `<kairoskit cache>/app`. Every loader returns a
+Where: `$KAIROSKIT_APP_DIR`, else `<kairoskit cache>/app`. Every loader returns a
 polars `DataFrame`; views filter what they need.
 """
 
@@ -16,7 +16,7 @@ from kairoskit.paths import cache as locate_cache
 
 
 def app_dir() -> Path:
-    if env := os.environ.get("kairoskit_APP_DIR"):
+    if env := os.environ.get("KAIROSKIT_APP_DIR"):
         return Path(env).expanduser()
     return locate_cache().root / "app"
 
@@ -30,13 +30,13 @@ def missing() -> list[str]:
         "shots",
         "teamstats",
         "typicals",
-        "quarters",
         "release",
         "archetypes",
         "timeline",
         "score",
         "chances",
         "similar",
+        "story",
     )
     return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
 
@@ -46,6 +46,14 @@ def missing() -> list[str]:
 _REQUIRED = {
     "chances": ("chanceId", "defTeamId", "startGameClock", "points", "raceWon"),
     "similar": ("chanceId", "otherChanceId"),
+    "story": (
+        "created",
+        "rank",
+        "assistFrom",
+        "assistStart",
+        "makingPctLo",
+        "hiddenAssist",
+    ),
     "release": ("laneOpen",),
     "shots": ("closestDefTime", "chanceId", "complexShotType", "passerName"),
     "teamstats": (

@@ -92,16 +92,16 @@ def test_source_candidates_prefers_the_explicit_path(tmp_path):
 
 
 def test_source_candidates_reads_the_env_var(tmp_path, monkeypatch):
-    monkeypatch.setenv("kairoskit_DATA", str(tmp_path))
+    monkeypatch.setenv("KAIROSKIT_DATA", str(tmp_path))
     assert source_candidates() == [tmp_path]
 
 
 def test_source_raises_listing_what_it_tried(tmp_path, monkeypatch):
-    monkeypatch.setenv("kairoskit_DATA", str(tmp_path / "nope"))
+    monkeypatch.setenv("KAIROSKIT_DATA", str(tmp_path / "nope"))
     with pytest.raises(DataNotFoundError) as exc:
         source()
     assert "nope" in str(exc.value)
-    assert "kairoskit_DATA" in str(exc.value)
+    assert "KAIROSKIT_DATA" in str(exc.value)
 
 
 def test_source_accepts_a_real_looking_checkout(tmp_path):
@@ -110,5 +110,5 @@ def test_source_accepts_a_real_looking_checkout(tmp_path):
 
 
 def test_cache_honours_its_env_var(tmp_path, monkeypatch):
-    monkeypatch.setenv("kairoskit_CACHE", str(tmp_path))
+    monkeypatch.setenv("KAIROSKIT_CACHE", str(tmp_path))
     assert cache().root == tmp_path.resolve()

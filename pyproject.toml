@@ -15,6 +15,7 @@ dependencies = [
     "platformdirs>=4.3.6",
     "polars>=1.44.2",
     "scipy>=1.17.1",
+    "skillcornerviz>=1.2.2",
 ]
 
 [build-system]

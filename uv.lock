@@ -12,56 +12,17 @@ resolution-markers = [
 overrides = [{ name = "numpy", specifier = ">=1.26.4" }]
 
 [[package]]
-name = "kairoskit"
-version = "0.1.0"
-source = { editable = "." }
+name = "adjusttext"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
-    { name = "mplbasketball" },
-    { name = "numba" },
     { name = "numpy" },
-    { name = "platformdirs" },
-    { name = "polars" },
     { name = "scipy" },
 ]
-
-[package.dev-dependencies]
-analysis = [
-    { name = "scikit-learn" },
-]
-app = [
-    { name = "plotly" },
-    { name = "streamlit" },
-]
-dev = [
-    { name = "jupyterlab" },
-    { name = "nbstripout" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "matplotlib", specifier = ">=3.11.1" },
-    { name = "mplbasketball", specifier = ">=1.0.1" },
-    { name = "numba", specifier = ">=0.68.0" },
-    { name = "numpy", specifier = ">=1.26.4" },
-    { name = "platformdirs", specifier = ">=4.3.6" },
-    { name = "polars", specifier = ">=1.44.2" },
-    { name = "scipy", specifier = ">=1.17.1" },
-]
-
-[package.metadata.requires-dev]
-analysis = [{ name = "scikit-learn", specifier = ">=1.9.0" }]
-app = [
-    { name = "plotly", specifier = ">=5.24" },
-    { name = "streamlit", specifier = ">=1.40" },
-]
-dev = [
-    { name = "jupyterlab", specifier = ">=4.6.3" },
-    { name = "nbstripout", specifier = ">=0.9.1" },
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "ruff", specifier = ">=0.16.6" },
+sdist = { url = "https://files.pythonhosted.org/packages/b5/5c/496e506ad3313664df24a79f801719cadcd62af5999fcb299c9b08ff0d4b/adjusttext-1.4.0.tar.gz", hash = "sha256:1f73860ced8cccce3f85ee6989ca133c2579b67a7453f63dbeb38f39bf123154", size = 15852, upload-time = "2026-06-08T16:48:32.726Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/2c/897bdd17b05724c894a5b831c6b2e9853adcc2d07a70d6246c0cd5cd3912/adjusttext-1.4.0-py3-none-any.whl", hash = "sha256:6febd6484c0d45c39a22f44b2c1f4a8cd01ef58fada565cab4b629c771df79b5", size = 13262, upload-time = "2026-06-08T16:48:31.765Z" },
 ]
 
 [[package]]
@@ -1078,6 +1039,61 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d6/2c/90153f189e421e93c4bb4f9e3f59802a1f01abd2ac5cf40b152d7f735232/jupyterlab_server-2.28.0.tar.gz", hash = "sha256:35baa81898b15f93573e2deca50d11ac0ae407ebb688299d3a5213265033712c", size = 76996, upload-time = "2025-10-22T13:59:18.37Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/07/a000fe835f76b7e1143242ab1122e6362ef1c03f23f83a045c38859c2ae0/jupyterlab_server-2.28.0-py3-none-any.whl", hash = "sha256:e4355b148fdcf34d312bbbc80f22467d6d20460e8b8736bf235577dd18506968", size = 59830, upload-time = "2025-10-22T13:59:16.767Z" },
+]
+
+[[package]]
+name = "kairoskit"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "matplotlib" },
+    { name = "mplbasketball" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "platformdirs" },
+    { name = "polars" },
+    { name = "scipy" },
+    { name = "skillcornerviz" },
+]
+
+[package.dev-dependencies]
+analysis = [
+    { name = "scikit-learn" },
+]
+app = [
+    { name = "plotly" },
+    { name = "streamlit" },
+]
+dev = [
+    { name = "jupyterlab" },
+    { name = "nbstripout" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "matplotlib", specifier = ">=3.11.1" },
+    { name = "mplbasketball", specifier = ">=1.0.1" },
+    { name = "numba", specifier = ">=0.68.0" },
+    { name = "numpy", specifier = ">=1.26.4" },
+    { name = "platformdirs", specifier = ">=4.3.6" },
+    { name = "polars", specifier = ">=1.44.2" },
+    { name = "scipy", specifier = ">=1.17.1" },
+    { name = "skillcornerviz", specifier = ">=1.2.2" },
+]
+
+[package.metadata.requires-dev]
+analysis = [{ name = "scikit-learn", specifier = ">=1.9.0" }]
+app = [
+    { name = "plotly", specifier = ">=5.24" },
+    { name = "streamlit", specifier = ">=1.40" },
+]
+dev = [
+    { name = "jupyterlab", specifier = ">=4.6.3" },
+    { name = "nbstripout", specifier = ">=0.9.1" },
+    { name = "pytest", specifier = ">=9.1.1" },
+    { name = "ruff", specifier = ">=0.16.6" },
 ]
 
 [[package]]
@@ -2429,6 +2445,20 @@ wheels = [
 ]
 
 [[package]]
+name = "seaborn"
+version = "0.13.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "pandas" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/86/59/a451d7420a77ab0b98f7affa3a1d78a313d2f7281a57afb1a34bae8ab412/seaborn-0.13.2.tar.gz", hash = "sha256:93e60a40988f4d65e9f4885df477e2fdaff6b73a9ded434c1ab356dd57eefff7", size = 1457696, upload-time = "2024-01-25T13:21:52.551Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/83/11/00d3c3dfc25ad54e731d91449895a79e4bf2384dc3ac01809010ba88f6d5/seaborn-0.13.2-py3-none-any.whl", hash = "sha256:636f8336facf092165e27924f223d3c62ca560b1f2bb5dff7ab7fad265361987", size = 294914, upload-time = "2024-01-25T13:21:49.598Z" },
+]
+
+[[package]]
 name = "send2trash"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2444,6 +2474,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
+]
+
+[[package]]
+name = "skillcornerviz"
+version = "1.2.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "adjusttext" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "scipy" },
+    { name = "seaborn" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c6/8f/7fb86db1c439b05dfc4c8fd728d367eb27aadc3c80456cbe809aada014fb/skillcornerviz-1.2.2.tar.gz", hash = "sha256:0484335b9622a15f39a83a68be5103c7aea57dd67e624682d65e69e4567d9227", size = 1602590, upload-time = "2026-06-19T06:25:13.368Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0e/98/ec05c544f122dbe887d1e066311e40e96d8e553afc366aa4ed97675e573d/skillcornerviz-1.2.2-py3-none-any.whl", hash = "sha256:ad2b2df478a5f2da82e87ed84237099c871bd4f653751d2a9488d0181b2d78be", size = 1605683, upload-time = "2026-06-19T06:25:12.053Z" },
 ]
 
 [[package]]

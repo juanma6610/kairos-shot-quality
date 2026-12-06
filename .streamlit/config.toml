@@ -12,6 +12,7 @@ toolbarMode = "minimal"
 
 [server]
 headless = true
+enableWebsocketCompression = true
 
 [browser]
 gatherUsageStats = false

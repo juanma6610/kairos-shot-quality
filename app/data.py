@@ -2,12 +2,25 @@
 
 Where: `$KAIROSKIT_APP_DIR`, else `<kairoskit cache>/app`. Every loader returns a
 polars `DataFrame`; views filter what they need.
+
+A deployed app downloads the tables instead of building them: with
+`$KAIROSKIT_APP_URL` (a zip of the app folder, e.g. a private Hugging Face
+dataset's `.../resolve/main/app.zip`) and `$KAIROSKIT_APP_TOKEN` (a read token)
+set, as secrets, `download` fetches and unpacks it once per process. Neither
+set, nothing changes: build the tables with `app/build.py`. Make the zip,
+`cache/app.zip`, with
+`uv run python -c "import shutil; shutil.make_archive('cache/app', 'zip', 'cache/app')"`
 """
 
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
+import urllib.request
+import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import polars as pl
 import streamlit as st
@@ -19,6 +32,57 @@ def app_dir() -> Path:
     if env := os.environ.get("KAIROSKIT_APP_DIR"):
         return Path(env).expanduser()
     return locate_cache().root / "app"
+
+
+def remote() -> str | None:
+    """The URL the tables are downloaded from, if the app is deployed."""
+    return os.environ.get("KAIROSKIT_APP_URL")
+
+
+class _DropAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect without the token when it leaves the host: the storage
+    a file host redirects to refuses a second credential, and should not see it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlsplit(newurl).netloc != urlsplit(req.full_url).netloc:
+            new.remove_header("Authorization")
+        return new
+
+
+@st.cache_resource(show_spinner=False)
+def download() -> Path:
+    """Fetch the zip at `remote()` and unpack it into `app_dir()`, once per
+    process. Unpacked beside it first and moved in, so a failed download leaves
+    nothing half-written that `missing` would take for complete."""
+    url = remote()
+    if not url:
+        raise RuntimeError("KAIROSKIT_APP_URL is not set; nothing to download")
+    request = urllib.request.Request(url)
+    if token := os.environ.get("KAIROSKIT_APP_TOKEN"):
+        request.add_header("Authorization", f"Bearer {token}")
+    out = app_dir()
+    out.mkdir(parents=True, exist_ok=True)
+    opener = urllib.request.build_opener(_DropAuthOnRedirect)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        archive = Path(tmp) / "app.zip"
+        try:
+            with opener.open(request, timeout=120) as response, archive.open("wb") as f:
+                shutil.copyfileobj(response, f)
+        except OSError as err:
+            raise RuntimeError(
+                f"Could not download the app tables from {url}: {err}. "
+                "Check KAIROSKIT_APP_URL and KAIROSKIT_APP_TOKEN."
+            ) from err
+        unpacked = Path(tmp) / "app"
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(unpacked)
+        for item in unpacked.iterdir():
+            target = out / item.name
+            if target.is_dir():
+                shutil.rmtree(target)
+            os.replace(item, target)
+    return out
 
 
 def missing() -> list[str]:

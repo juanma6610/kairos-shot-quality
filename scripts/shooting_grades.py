@@ -23,7 +23,7 @@ Then, per player, as in SkillCorner's "A player season in numbers":
   shots as the real spread between players warrants (empirical Bayes).
 Grades are percentiles within the player's archetype (exp3), since a rim big's looks are not a guard's.
 
-    uv run python -m scripts.shooting_grades     -> figures/shooting.png, figures/grades.csv
+    uv run python -m scripts.shooting_grades     -> app/assets/figures/shooting.png
 """
 
 from pathlib import Path
@@ -36,7 +36,7 @@ from kairoskit.load import Season, season
 from scripts.panels import RED, bar_panel, join, to_image
 from scripts.shot_selection import selection_by_zone
 
-FIGURES = Path(__file__).resolve().parents[1] / "figures"
+FIGURES = Path(__file__).resolve().parents[1] / "app" / "assets" / "figures"
 MIN_ATTEMPTS = 100  # graded players: 175 of 308 shooters
 Z90 = 1.645  # half-width of a 90% normal interval, in standard deviations
 PCT_DRAWS = 1000  # draws for the percentile intervals
@@ -713,9 +713,8 @@ def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Path:
 
 
 def main() -> None:
-    FIGURES.mkdir(exist_ok=True)
+    FIGURES.mkdir(parents=True, exist_ok=True)
     g = grades(season())
-    g.write_csv(FIGURES / "grades.csv")
     graded = g.filter(pl.col("attempts") >= MIN_ATTEMPTS)
     with pl.Config(tbl_rows=12, tbl_width_chars=160):
         show = graded.select(

@@ -122,7 +122,11 @@ def _team_shots(
     with list_column:
         _shooter_list(shooters, game_id, team_id, pick_key, shooter)
     with court_column:
-        picked = shooters.filter(pl.col("playerId") == shooter)
+        picked = (
+            shooters.filter(pl.col("playerId") == shooter)
+            if shooter is not None
+            else shooters.head(0)
+        )
         _shot_panel(
             game_id,
             team_id,

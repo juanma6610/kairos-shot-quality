@@ -3,27 +3,30 @@
 Three tiles upfront: quality with the result, expected points, the shooter's archetype. Under
 them the release frame on the half court, drawn as the Play view draws its court
 (scoreboard above the baseline, the ten players, the closest defender joined to
-the shooter, an arrow for how each player is moving, the assisting pass and the
-pass before it), and beside it the README's chain as
+the shooter, an arrow for how each player is moving, the shooter's trail from
+the catch to the release), and beside it the README's chain as
 numbers: expected points from the spot and from the play, the shot against
 similar shots, the passes, and the shooter (their rank on the floor and their
 season shot-making with its interval). Numbers and pictures, no hover text.
+
+What if: click a defender or the shooter, then a spot they could have reached
+(`app.what_if`), and the quality is asked again with them there.
 """
 
 from __future__ import annotations
 
+from functools import partial
 from html import escape
-from itertools import pairwise
 
 import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
-from app import court, data, nav, palette
+from app import court, data, nav, palette, what_if
 from app.palette import clock, pct
 from app.views.game import logo_uri
-from kairoskit.court import FIBA
+from kairoskit.court import FIBA, is_three
 from kairoskit.models.kinematics import COD_MIN_SPEED
 
 #: Each player's arrow ends where they would be this long after the release at
@@ -57,6 +60,10 @@ def render(s: nav.State) -> None:
     story = data.table("story").filter(pl.col("shotId") == shot["shotId"])
     told = story.row(0, named=True) if story.height else {}
     similar, kind = _similar(shot, shots)
+    release = data.table("release").filter(pl.col("shotId") == shot["shotId"])
+    keys = _keys(shot["shotId"])
+    moves = st.session_state.setdefault(keys["moves"], {}) if release.height else {}
+    seen = _imagined(shot, release, moves)
 
     c_title, c_switch = st.columns([6, 1.4], vertical_alignment="center")
     c_title.subheader(shot["shooterName"] or "Unknown shooter")
@@ -69,24 +76,229 @@ def render(s: nav.State) -> None:
             chance=shot["chanceId"],
         )
 
-    st.markdown(_tiles(shot, _archetype(shot)), unsafe_allow_html=True)
+    st.markdown(_tiles(seen, _archetype(shot), shot), unsafe_allow_html=True)
 
-    release = data.table("release").filter(pl.col("shotId") == shot["shotId"])
     c_court, c_numbers = st.columns([3, 1.4])
     with c_court:
         if release.is_empty():
             st.info("No tracking at the release of this shot.")
         else:
-            fig = release_frame(shot, release, _players(shot), _score(shot), told)
-            st.plotly_chart(fig, config={"displayModeBar": False}, width="stretch")
+            _what_if(shot, seen, release, told, keys)
     with c_numbers:
         st.markdown(
-            _expected(shot, told, shots)
-            + _why(shot, similar, kind, told)
+            _expected(seen, told, shots, shot)
+            + _why(seen, similar, kind, told, shot)
             + _passes(shot, told)
             + _shooter(shot, told),
             unsafe_allow_html=True,
         )
+
+
+# ------------------------------------------------------------------- what if
+def _keys(sid: str) -> dict[str, str]:
+    """Session-state keys of a shot's what-if: the moves, the picked player, and
+    a version that renews the chart's key after each click."""
+    return {k: f"whatif-{k}-{sid}" for k in ("moves", "pick", "version")}
+
+
+def _moved(
+    release: pl.DataFrame, moves: dict[int, tuple[float, float]]
+) -> pl.DataFrame:
+    """The release with moved players at their new spots, standing still."""
+    if not moves:
+        return release
+    to = pl.DataFrame(
+        {
+            "playerId": list(moves),
+            "mx": [xy[0] for xy in moves.values()],
+            "my": [xy[1] for xy in moves.values()],
+        },
+        schema_overrides={"playerId": release["playerId"].dtype},
+    )
+    moved = pl.col("mx").is_not_null()
+    return (
+        release.join(to, on="playerId", how="left")
+        .with_columns(
+            x=pl.coalesce("mx", "x").cast(release["x"].dtype),
+            y=pl.coalesce("my", "y").cast(release["y"].dtype),
+            vx=pl.when(moved).then(None).otherwise("vx"),
+            vy=pl.when(moved).then(None).otherwise("vy"),
+        )
+        .drop("mx", "my")
+    )
+
+
+def _imagined(
+    shot: dict, release: pl.DataFrame, moves: dict[int, tuple[float, float]]
+) -> dict:
+    """The shot as the what-if has it, for every number on the page: the moved
+    quality, the shooter's spot and its value (2 or 3), the closest defender and
+    their distance. Pressure and contest level describe the real release and are
+    blanked, as nothing here can recompute them. The real shot when nothing
+    moved."""
+    after = what_if.quality(shot, release, moves) if moves else None
+    if after is None:
+        return shot
+    now = _moved(release, moves)
+    shooter = now.filter("shooter").row(0, named=True)
+    nearest = (
+        now.filter(~pl.col("attack"))
+        .with_columns(
+            d=(
+                (pl.col("x") - shooter["x"]) ** 2 + (pl.col("y") - shooter["y"]) ** 2
+            ).sqrt()
+        )
+        .sort("d")
+        .row(0, named=True)
+    )
+    return shot | {
+        "shotQuality": after,
+        "x": shooter["x"],
+        "y": shooter["y"],
+        "three": bool(is_three(shooter["x"], shooter["y"]))
+        if shooter["playerId"] in moves
+        else shot["three"],
+        "closestDist": nearest["d"],
+        "closestDefId": nearest["playerId"],
+        "pressureMax": None,
+        "contestLevel": None,
+        "whatIf": True,
+    }
+
+
+def _what_if(
+    shot: dict, seen: dict, release: pl.DataFrame, told: dict, keys: dict[str, str]
+) -> None:
+    """One box: the court on the left, the what-if panel in the space beside it.
+    A click on a defender or the shooter picks them and shades where they could
+    have got; a click there moves them. The moves live in the session, per shot."""
+    moves: dict[int, tuple[float, float]] = st.session_state[keys["moves"]]
+    picked = st.session_state.get(keys["pick"])
+    players = _players(shot)
+    with st.container(key=f"whatif-box-{shot['shotId']}"):
+        c_fig, c_panel = st.columns([2.5, 1], gap="small")
+        with c_fig:
+            fig = release_frame(
+                seen,
+                _moved(release, moves),
+                players,
+                _score(shot),
+                told,
+                ghosts=release.filter(pl.col("playerId").is_in(list(moves))),
+                picked=picked,
+            )
+            key = f"whatif-chart-{shot['shotId']}-{st.session_state.get(keys['version'], 0)}"
+            st.plotly_chart(
+                fig,
+                config={"displayModeBar": False},
+                width="stretch",
+                key=key,
+                on_select=partial(_on_click, key=key, keys=keys),
+                selection_mode="points",
+            )
+        with c_panel:
+            st.markdown(
+                _panel(shot, seen, release, players, moves, picked),
+                unsafe_allow_html=True,
+            )
+            if moves and st.button(
+                "Reset", key=f"whatif-reset-{shot['shotId']}", width="stretch"
+            ):
+                st.session_state[keys["moves"]] = {}
+                st.session_state[keys["pick"]] = None
+                st.session_state[keys["version"]] = (
+                    st.session_state.get(keys["version"], 0) + 1
+                )
+                st.rerun()
+
+
+def _panel(
+    shot: dict,
+    seen: dict,
+    release: pl.DataFrame,
+    players: pl.DataFrame,
+    moves: dict[int, tuple[float, float]],
+    picked: int | None,
+) -> str:
+    """The what-if panel: quality and expected points, real against moved, the
+    change, and each moved player with how far they went; before any move, the
+    two steps."""
+    names = dict(zip(players["playerId"], players["name"], strict=True))
+    jerseys = dict(zip(players["playerId"], players["jersey"], strict=True))
+    who = lambda pid: (
+        f"#{jerseys.get(pid) or ''} {escape(_surname(names.get(pid) or ''))}"
+    )
+    q, after = shot["shotQuality"], seen["shotQuality"]
+    head = '<div class="whatif-panel"><div class="whatif-title">What if</div>'
+    if picked is not None:
+        status = (
+            f'<div class="whatif-picked">{who(picked)}<span>pick a spot</span></div>'
+        )
+    else:
+        status = ""
+    if not moves or q is None:
+        return (
+            head
+            + status
+            + '<ol class="whatif-steps"><li>Click a defender or the shooter</li>'
+            "<li>Click a spot in the shaded area</li></ol></div>"
+        )
+    change = after - q
+    tone = "up" if change > 0.005 else "down" if change < -0.005 else ""
+    before_pts, after_pts = _points(shot), _points(seen)
+    real = release.select("playerId", "x", "y").rows()
+    went = {
+        pid: np.hypot(x - moves[pid][0], y - moves[pid][1])
+        for pid, x, y in real
+        if pid in moves
+    }
+    rows = "".join(
+        f"<li><span>{who(pid)}</span><em>{d:.1f} ft</em></li>"
+        for pid, d in went.items()
+    )
+    return (
+        head + '<div class="whatif-metric"><small>Shot quality</small>'
+        f'<div><span class="was">{pct(q)}</span><span class="arrow">→</span>'
+        f'<strong class="{tone}">{pct(after)}</strong></div>'
+        "</div>"
+        '<div class="whatif-metric"><small>Expected points</small>'
+        f'<div><span class="was">{before_pts:.2f}</span><span class="arrow">→</span>'
+        f'<strong class="{tone}">{after_pts:.2f}</strong></div>'
+        f'<em class="{tone}">{after_pts - before_pts:+.2f}</em></div>'
+        f'<div class="whatif-sub">Moved</div><ul class="whatif-moved">{rows}</ul>'
+        + status
+        + "</div>"
+    )
+
+
+def _on_click(*, key: str, keys: dict[str, str]) -> None:
+    """A click on a player picks them (again: unpicks); a click on a reachable
+    spot moves the picked player there. Either way the chart gets a new key, so
+    its selection does not fire twice."""
+    try:
+        points = st.session_state[key].selection.points
+    except (AttributeError, KeyError):
+        return
+    for point in points:
+        custom = point.get("customdata")
+        if not isinstance(custom, (list, tuple)) or not custom:
+            continue
+        if len(custom) >= 5 and custom[3] == "pick":
+            pid = int(custom[4])
+            picked = st.session_state.get(keys["pick"])
+            st.session_state[keys["pick"]] = None if picked == pid else pid
+        elif custom[0] == "move" and st.session_state.get(keys["pick"]) is not None:
+            moves = dict(st.session_state.get(keys["moves"], {}))
+            moves[int(st.session_state[keys["pick"]])] = (
+                float(custom[1]),
+                float(custom[2]),
+            )
+            st.session_state[keys["moves"]] = moves
+            st.session_state[keys["pick"]] = None
+        else:
+            continue
+        st.session_state[keys["version"]] = st.session_state.get(keys["version"], 0) + 1
+        return
 
 
 # --------------------------------------------------------------------- numbers
@@ -181,23 +393,30 @@ def _archetype(shot: dict) -> str:
     return hit["archetype"][0] if hit.height else "low volume"
 
 
-def _tiles(shot: dict, archetype: str) -> str:
+def _tiles(shot: dict, archetype: str, real: dict) -> str:
     """The three numbers upfront: quality (with the result beside it),
-    expected points, who took it."""
+    expected points, who took it. In a what-if (`shot` moved, `real` as it
+    was): the moved numbers, a WHAT IF badge for the result, the real ones
+    under them."""
     q = shot["shotQuality"]
     value = 3 if shot["three"] else 2
-    where = describe(shot)
+    where = escape(describe(real))
     result = result_badge(shot)
+    was_q = was_pts = ""
+    if shot.get("whatIf"):
+        result = '<em class="shot-result whatif">What if</em>'
+        was_q = f"was {pct(real['shotQuality'])} · "
+        was_pts = f"was {_points(real):.2f} · "
     quality = _tile(
         "Shot quality",
         f"{pct(q)}{result}",
-        escape(where),
+        was_q + where,
         palette.quality_colors([q], 0, 1)[0] if q is not None else "",
     )
     points = _tile(
         "Expected points",
         f"{_points(shot):.2f}" if q is not None else "–",
-        f"quality × {value}",
+        f"{was_pts}quality × {value}",
     )
     shooter = _tile(
         "Shooter archetype",
@@ -207,7 +426,7 @@ def _tiles(shot: dict, archetype: str) -> str:
     return f'<div class="shot-tiles">{quality}{points}{shooter}</div>'
 
 
-def _why(shot: dict, similar: pl.DataFrame, kind: str, told: dict) -> str:
+def _why(shot: dict, similar: pl.DataFrame, kind: str, told: dict, real: dict) -> str:
     """The quality among similar shots, against an average shot from this exact
     spot (`baseline`, held out by game; the similar shots' median where there is
     none), then what the tracking saw at the release. Within a zone, quality follows the contest (rank correlation
@@ -272,6 +491,7 @@ def _why(shot: dict, similar: pl.DataFrame, kind: str, told: dict) -> str:
             q,
             base,
             "spot" if spot is not None else "typical",
+            was=real["shotQuality"] if shot.get("whatIf") else None,
         )
         + f'<div class="why-facts">{"".join(facts)}</div></div>'
     )
@@ -281,11 +501,17 @@ def _why(shot: dict, similar: pl.DataFrame, kind: str, told: dict) -> str:
 _STRIP_W, _STRIP_H, _STRIP_TOP, _STRIP_BOTTOM = 300, 58, 16, 42
 
 
-def _strip(qualities: np.ndarray, q: float, typical: float, label: str) -> str:
+def _strip(
+    qualities: np.ndarray,
+    q: float,
+    typical: float,
+    label: str,
+    was: float | None = None,
+) -> str:
     """Every similar shot as a grey dot along 0–100% (jittered up and down so
     they don't stack), the typical as a tick labelled above, the gap to this
     shot as a bar (green above, red below), this shot as a large dot in its
-    quality colour."""
+    quality colour; in a what-if, the real shot (`was`) as a hollow ring."""
     x = lambda v: 4 + v * (_STRIP_W - 8)
     jitter = np.random.default_rng(0).uniform(
         _STRIP_TOP + 3, _STRIP_BOTTOM - 3, len(qualities)
@@ -309,7 +535,13 @@ def _strip(qualities: np.ndarray, q: float, typical: float, label: str) -> str:
         f'y2="{_STRIP_BOTTOM + 2}" stroke="{palette.INK}" stroke-width="1.5"/>'
         f'<text x="{x(typical):.1f}" y="10" text-anchor="middle" {small}>'
         f"{label} {pct(typical)}</text>"
-        f'<circle cx="{x(q):.1f}" cy="{mid}" r="7" fill="{color}" '
+        + (
+            f'<circle cx="{x(was):.1f}" cy="{mid}" r="6" fill="none" '
+            f'stroke="{palette.INK_SECONDARY}" stroke-width="1.5" stroke-dasharray="2 2"/>'
+            if was is not None
+            else ""
+        )
+        + f'<circle cx="{x(q):.1f}" cy="{mid}" r="7" fill="{color}" '
         f'stroke="{palette.PAGE}" stroke-width="2"/>'
         f'<text x="4" y="{_STRIP_H - 2}" {small}>0%</text>'
         f'<text x="{_STRIP_W - 4}" y="{_STRIP_H - 2}" text-anchor="end" {small}>'
@@ -337,7 +569,7 @@ def _bar(start: float, end: float, scale: float, color: str) -> str:
     )
 
 
-def _expected(shot: dict, told: dict, shots: pl.DataFrame) -> str:
+def _expected(shot: dict, told: dict, shots: pl.DataFrame, real: dict) -> str:
     """Expected points as bars: an average tracked shot, what the spot adds
     (`baseline` x points), what the play adds (`created` x points), this shot."""
     q, spot = shot["shotQuality"], told.get("baseline")
@@ -370,7 +602,7 @@ def _expected(shot: dict, told: dict, shots: pl.DataFrame) -> str:
         )
         + '<div class="ep-total">'
         + _row(
-            "This shot",
+            "What if" if shot.get("whatIf") else "This shot",
             _bar(0, this, scale, palette.quality_colors([q], 0, 1)[0]),
             f"{this:.2f}",
         )
@@ -493,12 +725,18 @@ def release_frame(
     players: pl.DataFrame,
     score: tuple[int, int],
     told: dict,
+    ghosts: pl.DataFrame | None = None,
+    picked: int | None = None,
 ) -> go.Figure:
     """The half court at the release, drawn as the Play view: the scoreboard,
-    the closest defender's
-    line, the pass before (faint) and the assisting pass where they were thrown
-    and caught (`told`), the ten players (the shooter ringed in the ball's
-    colour) each with an arrow for how they are moving."""
+    the closest defender's line, the shooter's trail from the catch (`told`),
+    the ten players (the shooter
+    ringed in the ball's colour) each with an arrow for how they are moving.
+
+    For the what-if: `ghosts`, the real spots of players moved elsewhere, faded
+    and joined to where they now stand; `picked`, a player whose reachable
+    spots are drawn as a faint clickable field. The shooter's and defenders'
+    discs carry ("pick", playerId) for the click that picks them."""
     fig = court.half_court()
     base = -FIBA.x_limit
     fig.update_yaxes(range=[court.PAD, base - BOARD_GAP - BOARD_HEIGHT - 0.4])
@@ -521,7 +759,7 @@ def release_frame(
         )
         fig.add_trace(_line(u, v, 2, palette.DEFENCE))
 
-    _passes_drawn(fig, told, players, shooter)
+    _shooter_trail(fig, told, shooter)
 
     # Shadows, then the discs: attackers filled, defenders white with a
     # team-colour rim, the shooter ringed in the ball's colour.
@@ -576,6 +814,12 @@ def release_frame(
                         f"{np.hypot(vx or 0.0, vy or 0.0):.1f} ft/s"
                         for vx, vy in zip(p["vx"], p["vy"], strict=True)
                     ],
+                    # the what-if: a click on the shooter or a defender picks them
+                    [
+                        "pick" if sh or not a else ""
+                        for sh, a in zip(is_shooter, attack, strict=True)
+                    ],
+                    p["playerId"].to_numpy(),
                 ]
             ),
             hovertemplate="<b>#%{text} %{customdata[0]}</b><br>"
@@ -584,113 +828,115 @@ def release_frame(
     )
 
     _arrows(fig, p)
+    _what_if_layer(fig, shot, p, ghosts, picked)
     return fig
 
 
-def _passes_drawn(
-    fig: go.Figure, told: dict, players: pl.DataFrame, shooter: dict
+#: Spacing, in ft, of the clickable field of spots a picked player could reach.
+FIELD_STEP = 1.0
+
+
+def _what_if_layer(
+    fig: go.Figure,
+    shot: dict,
+    p: pl.DataFrame,
+    ghosts: pl.DataFrame | None,
+    picked: int | None,
 ) -> None:
-    """Each pass from where it was thrown to where it was caught (attack-normalised
-    event locations): a faded disc with the passer's number and surname where it
-    was thrown, the ball's path (dashed for the pass before), and a dotted line
-    wherever the ball was carried: by the assister between catching and passing,
-    by the shooter between the catch and the release."""
-    jersey = dict(zip(players["playerId"], players["jersey"], strict=True))
-    legs = [
-        (
-            told.get("secondId"),
-            told.get("secondName"),
-            told.get("beforeFrom"),
-            told.get("beforeTo"),
-            "dash",
-        ),
-        (
-            told.get("assisterId"),
-            told.get("assisterName"),
-            told.get("assistFrom"),
-            told.get("assistTo"),
-            "solid",
-        ),
-    ]
-    legs = [leg for leg in legs if leg[2] is not None and leg[3] is not None]
-    carries = [(a[3], b[2]) for a, b in pairwise(legs)]
-    if legs:
-        carries.append((legs[-1][3], (shooter["x"], shooter["y"])))
-    for caught, thrown in carries:
-        u, v = court.to_half(
-            np.array([caught[0], thrown[0]]), np.array([caught[1], thrown[1]])
-        )
+    """Ghosts of moved players and the picked player's reachable field (the
+    player discs themselves carry the click that picks them)."""
+    if ghosts is not None and ghosts.height:
+        now = p.select("playerId", nx="x", ny="y")
+        g = ghosts.join(now, on="playerId")
+        for r in g.iter_rows(named=True):
+            u, v = court.to_half(
+                np.array([r["x"], r["nx"]]), np.array([r["y"], r["ny"]])
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=u,
+                    y=v,
+                    mode="lines",
+                    line={"width": 1.5, "color": palette.MUTED, "dash": "dot"},
+                    hoverinfo="skip",
+                )
+            )
+        u, v = court.to_half(g["x"].to_numpy(), g["y"].to_numpy())
         fig.add_trace(
             go.Scatter(
                 x=u,
                 y=v,
-                mode="lines",
-                line={"width": 2, "color": palette.BALL, "dash": "dot"},
-                opacity=0.6,
-                hoverinfo="skip",
-            )
-        )
-    for passer, name, start, end, dash in legs:
-        (u0, u1), (v0, v1) = court.to_half(
-            np.array([start[0], end[0]]), np.array([start[1], end[1]])
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=[u0, u1],
-                y=[v0, v1],
-                mode="lines",
-                line={"width": 3, "color": palette.BALL, "dash": dash},
-                hoverinfo="skip",
-            )
-        )
-        fig.add_annotation(  # the arrowhead only, at the catch
-            x=u1,
-            y=v1,
-            ax=u0 + 0.9 * (u1 - u0),
-            ay=v0 + 0.9 * (v1 - v0),
-            xref="x",
-            yref="y",
-            axref="x",
-            ayref="y",
-            text="",
-            showarrow=True,
-            arrowhead=2,
-            arrowsize=1.2,
-            arrowwidth=3,
-            arrowcolor=palette.BALL,
-            standoff=MARKER / 2,
-        )
-        fig.add_trace(  # the passer, faded, where they threw it
-            go.Scatter(
-                x=[u0],
-                y=[v0],
-                mode="markers+text",
-                text=[f"<b>{jersey.get(passer, '')}</b>"],
-                textfont={
-                    "color": palette.ATTACK,
-                    "size": 11,
-                    "family": palette.FONT_DISPLAY,
-                },
+                mode="markers",
                 marker={
                     "size": MARKER,
-                    "color": "rgba(255, 255, 255, 0.55)",
-                    "line": {"width": 2, "color": palette.ATTACK_DIM},
+                    "color": "rgba(255, 255, 255, 0.35)",
+                    "line": {"width": 1.5, "color": palette.MUTED},
                 },
                 hoverinfo="skip",
             )
         )
-        fig.add_annotation(
-            x=u0,
-            y=v0,
-            yshift=-20,
-            text=f"<b>{escape(_surname(name or ''))}</b>",
-            showarrow=False,
-            font={
-                "family": palette.FONT_DISPLAY,
-                "size": 12,
-                "color": palette.COURT_LINE,
-            },
+    movable = p.filter(pl.col("shooter") | ~pl.col("attack"))
+    if picked is not None and picked in movable["playerId"].to_list():
+        who = movable.filter(pl.col("playerId") == picked).row(0, named=True)
+        xs, ys = np.meshgrid(
+            np.arange(-FIBA.x_limit, 0.01, FIELD_STEP),
+            np.arange(-FIBA.y_limit, FIBA.y_limit + 0.01, FIELD_STEP),
         )
+        xs, ys = xs.ravel(), ys.ravel()
+        # reach is measured from the real spot at the release, not the moved one,
+        # so moves don't stack (a 3 ft step stays 3 ft from where they stood)
+        real = (
+            ghosts.filter(pl.col("playerId") == picked) if ghosts is not None else None
+        )
+        origin = real.row(0, named=True) if real is not None and real.height else who
+        ok = what_if.reachable(shot, origin, bool(who["shooter"]), xs, ys)
+        xs, ys = xs[ok], ys[ok]
+        u, v = court.to_half(xs, ys)
+        fig.add_trace(
+            go.Scatter(
+                x=u,
+                y=v,
+                mode="markers",
+                marker={"size": 9, "color": palette.BALL, "opacity": 0.22},
+                customdata=np.column_stack([np.full(len(xs), "move"), xs, ys]),
+                hoverinfo="none",
+            )
+        )
+        u, v = court.to_half(np.array([who["x"]]), np.array([who["y"]]))
+        fig.add_trace(
+            go.Scatter(
+                x=u,
+                y=v,
+                mode="markers",
+                marker={
+                    "size": MARKER + 12,
+                    "color": "rgba(0, 0, 0, 0)",
+                    "line": {"width": 3, "color": palette.BALL},
+                },
+                hoverinfo="skip",
+            )
+        )
+
+
+def _shooter_trail(fig: go.Figure, told: dict, shooter: dict) -> None:
+    """The shooter's trail: a dotted line from where they caught the assisting
+    pass (attack-normalised event location) to where they released the shot."""
+    caught = told.get("assistTo")
+    if caught is None:
+        return
+    u, v = court.to_half(
+        np.array([caught[0], shooter["x"]]), np.array([caught[1], shooter["y"]])
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=u,
+            y=v,
+            mode="lines",
+            line={"width": 2, "color": palette.BALL, "dash": "dot"},
+            opacity=0.6,
+            hoverinfo="skip",
+        )
+    )
 
 
 def _arrows(fig: go.Figure, p: pl.DataFrame) -> None:

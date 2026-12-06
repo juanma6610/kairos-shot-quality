@@ -1,0 +1,7 @@
+# The deployed app's environment (Streamlit Community Cloud). Found before the root
+# `uv.lock` because it sits beside the entry file, `app/main.py`; locally, use
+# `uv run --group app python -m app` instead. Lower bounds are the versions tested.
+.
+streamlit>=1.66
+plotly>=7.1
+scikit-learn>=1.9

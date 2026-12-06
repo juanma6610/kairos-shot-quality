@@ -416,7 +416,6 @@ def replay(
     _pressure_lane(fig, frames, chance)
 
     if steps:
-        fig.update(frames=[{k: v for k, v in f.items() if k != "label"} for f in steps])
         still = {
             "frame": {"duration": 0, "redraw": False},
             "mode": "immediate",
@@ -496,7 +495,26 @@ def replay(
                 }
             ],
         )
-    return fig
+    return _Replay(fig, [{k: v for k, v in f.items() if k != "label"} for f in steps])
+
+
+class _Replay(go.Figure):
+    """A figure whose animation frames skip Plotly's validation, which was ~80%
+    of building a replay (0.6-1.2 s, a few hundred frames). The frames are the
+    plain dicts `_steps` builds, and they serialise to the same JSON as the
+    validated ones (checked 2026-12-06 on plays from 1.4 to 28 s, every layer).
+    `st.plotly_chart` reads the figure through `to_dict`, so that is where they
+    join; `fig.frames` stays empty."""
+
+    def __init__(self, fig: go.Figure, frames: list[dict]) -> None:
+        super().__init__(fig.to_dict(), _validate=False)  # validated already
+        self._raw_frames = frames
+
+    def to_dict(self) -> dict:
+        out = super().to_dict()
+        if self._raw_frames:
+            out["frames"] = self._raw_frames  # read-only, as the cached figure
+        return out
 
 
 def _steps(

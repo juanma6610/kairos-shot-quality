@@ -34,7 +34,9 @@ from scripts.points_lost import _draw, family_making, per_shot, shots_with_floor
 from scripts.shot_selection import PLAY_RULES, label
 
 DRAWS = 1000
-FIGURE = Path(__file__).resolve().parents[1] / "figures" / "creation.png"
+FIGURE = (
+    Path(__file__).resolve().parents[1] / "app" / "assets" / "figures" / "creation.png"
+)
 #: Fewest shots a play needs to be read.
 MIN_PLAY_SHOTS = 40
 
@@ -390,7 +392,7 @@ def figure(plays_: pl.DataFrame, ladder: pl.DataFrame) -> Path:
         limits,
         order=LADDER,
     )
-    FIGURE.parent.mkdir(exist_ok=True)
+    FIGURE.parent.mkdir(parents=True, exist_ok=True)
     join(left, right).save(FIGURE, dpi=(200, 200))
     return FIGURE
 

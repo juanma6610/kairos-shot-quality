@@ -166,6 +166,50 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 .ep-track {{ position: relative; height: 12px; }}
 .ep-track i {{ position: absolute; top: 0; height: 12px; border-radius: 3px; }}
 .ep-total {{ margin-top: .2rem; padding-top: .2rem; border-top: 1px solid {palette.GRID}; }}
+[class*="st-key-whatif-box"] {{
+  background: {palette.SURFACE}; border: 1px solid {palette.GRID}; border-radius: 6px;
+  padding: .8rem 1rem .8rem .4rem;
+}}
+.whatif-panel {{ padding-top: 3.4rem; }}
+.whatif-title {{
+  color: {palette.MUTED}; font: 600 .66rem {palette.FONT}; letter-spacing: .12em;
+  text-transform: uppercase; padding-bottom: .5rem; margin-bottom: .9rem;
+  border-bottom: 1px solid {palette.GRID};
+}}
+.whatif-metric {{ margin-bottom: 1.1rem; }}
+.whatif-metric small {{
+  display: block; color: {palette.INK_SECONDARY}; font-size: .74rem; margin-bottom: .1rem;
+}}
+.whatif-metric div {{ display: flex; align-items: baseline; gap: .45rem; }}
+.whatif-metric .was {{ color: {palette.MUTED}; font: 600 1.15rem {palette.FONT_DISPLAY}; }}
+.whatif-metric .arrow {{ color: {palette.MUTED}; font-size: .9rem; }}
+.whatif-metric strong {{ color: {palette.INK}; font: 600 2.1rem/1 {palette.FONT_DISPLAY}; }}
+.whatif-metric em {{
+  font: 600 .8rem {palette.FONT}; font-style: normal; color: {palette.INK_SECONDARY};
+}}
+.whatif-panel .up {{ color: {palette.US}; }}
+.whatif-panel .down {{ color: {palette.QUALITY_RAMP[0]}; }}
+.whatif-sub {{
+  color: {palette.MUTED}; font: 600 .62rem {palette.FONT}; letter-spacing: .1em;
+  text-transform: uppercase; margin: .3rem 0 .35rem;
+}}
+.whatif-moved {{ list-style: none; padding: 0; margin: 0 0 .9rem; }}
+.whatif-moved li {{
+  display: flex; justify-content: space-between; padding: .3rem 0;
+  border-bottom: 1px solid {palette.GRID}; color: {palette.INK}; font-size: .85rem;
+}}
+.whatif-moved em {{ color: {palette.INK_SECONDARY}; font-style: normal; }}
+.whatif-picked {{
+  display: flex; flex-direction: column; gap: .1rem; margin: .2rem 0 .9rem;
+  padding: .5rem .7rem; border-left: 3px solid {palette.BALL}; background: {palette.RAISED};
+  color: {palette.INK}; font-weight: 600; font-size: .9rem;
+}}
+.whatif-picked span {{ color: {palette.INK_SECONDARY}; font-weight: 400; font-size: .76rem; }}
+.whatif-steps {{
+  margin: 0; padding-left: 1.1rem; color: {palette.INK_SECONDARY}; font-size: .84rem;
+  line-height: 1.9;
+}}
+.shot-result.whatif {{ background: {palette.BALL}; color: {palette.PAGE}; }}
 .pass-head {{ display: flex; justify-content: space-between; align-items: baseline; }}
 .pass-when {{ color: {palette.MUTED}; font-size: .68rem; }}
 .pass-row {{

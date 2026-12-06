@@ -127,11 +127,10 @@ no hover text.
   clock, shot clock), the shooter ringed in the ball's colour, the closest
   defender joined to the shooter, an arrow on every player moving faster than
   1 m/s. No passing lanes: with "Better shot?" gone they only suggested a pass
-  the data cannot back (the Play view keeps them as a layer). The assisting pass (solid) and
-  the pass before it (dashed) are drawn from where each was thrown to where it
-  was caught, with a faded disc and the passer's surname where it was thrown and
-  a dotted line wherever the ball was carried (the assister between the two
-  passes, the shooter from the catch to the release).
+  the data cannot back (the Play view keeps them as a layer). No drawn passes:
+  the pass lines, passer discs and names crowded the court; the Passes card
+  lists them. Only the shooter's trail stays, dotted, from the catch to the
+  release.
 - **Expected points**: bars for an average tracked shot, what the spot adds
   (the location baseline, held out by game), what the play adds beyond the
   spot (`created`), and this shot.
@@ -151,6 +150,20 @@ no hover text.
   mean quality of all their attempts) and a verdict: Above- or Below-average
   shooter only when the 90% interval of the gap clears zero, else Average
   shooter; under 100 attempts, Too few shots.
+- **What if** (`app/what_if.py`): the court and a side panel share one box.
+  Click a defender or the shooter, then a spot in the shaded field of where
+  they could have got (a defender: `arrival_time` within the shooter's time on
+  the ball, 0.5–2 s, plus a 3 ft step any way from their real spot; the
+  shooter: within 9 ft of their real spot, shot type unchanged). The panel
+  shows quality and expected points as real → moved, and each moved player with
+  how far they went; Reset clears it. The whole view follows: the tiles (a
+  WHAT IF badge in place of the result, "was 36%" under them), the expected
+  points bars, the similar-shots dot (the real one as a dashed ring) and the
+  defender-distance chip. Pressure and contest chips describe the real release
+  and hide in a what-if. A positions-only model (held-out R² 0.62, monotone in
+  defender distance, jitter-averaged) gives the *change*, added on the logit to
+  SkillCorner's quality, so it starts at the tile. Teammates can't move: their
+  positions add 0.000 R² once the defenders are known.
 - **Dropped**: "Better shot?". A teammate's look at the release predicts their
   own shot at r = 0.34, too weak to call one look better than another.
 - **Link** → Play view on the shot's possession.

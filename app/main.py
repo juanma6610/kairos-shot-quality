@@ -22,6 +22,9 @@ st.set_page_config(
 )
 style.inject()
 
+if data.missing() and data.remote():
+    with st.spinner("Loading games…"):
+        data.download()
 if missing := data.missing():
     st.error(
         f"Tables missing from {data.app_dir()}: {missing}. "

@@ -1,8 +1,13 @@
 """Where the app is: the view and its keys, kept in the URL.
 
-A view is addressed by query string — `?view=play&chance=chance-114086-1-12` — so a
+A view is addressed by query string — `?view=play&chance=114086-1-12` — so a
 screen can be bookmarked, sent to a colleague, and reproduced by the video
 script. `go` replaces the state and reruns; `state` reads it.
+
+The URL is kept short, and `state` restores what it leaves out: shot and chance
+ids drop their `shot-` / `chance-` prefix, `game` is dropped when a shot or
+chance names it (their ids start with it), and defaults (`view=game`,
+`side=taken`) are not written.
 """
 
 from __future__ import annotations
@@ -31,39 +36,67 @@ def _int(value: str | None) -> int | None:
         return None
 
 
+#: The prefix each id carries in the tables and leaves out of the URL.
+_PREFIX = {"shot": "shot-", "chance": "chance-"}
+#: Values not written to the URL, as `state` assumes them.
+_DEFAULTS = {"view": "game", "side": "taken"}
+
+
+def _id(key: str, value: str | None) -> str | None:
+    """A shot or chance id from the URL, prefixed as in the tables."""
+    if value is None or value.startswith(_PREFIX[key]):
+        return value
+    return _PREFIX[key] + value
+
+
+def _game_of(event_id: str | None) -> int | None:
+    """The game a shot or chance id names: `shot-114086-1-0` -> 114086."""
+    if event_id is None:
+        return None
+    return _int(event_id.split("-")[1]) if event_id.count("-") >= 3 else None
+
+
 def state() -> State:
     q = st.query_params
     view = q.get("view", "game")
+    shot, chance = _id("shot", q.get("shot")), _id("chance", q.get("chance"))
     return State(
         view=view if view in VIEWS else "game",
-        game=_int(q.get("game")),
+        game=_int(q.get("game")) or _game_of(shot) or _game_of(chance),
         team=_int(q.get("team")),
         side=q.get("side", "taken")
         if q.get("side") in ("taken", "allowed")
         else "taken",
-        shot=q.get("shot"),
-        chance=q.get("chance"),
+        shot=shot,
+        chance=chance,
+    )
+
+
+def _write(**changes) -> None:
+    """Merge `changes` into the state and write it to the URL, short."""
+    params = {k: v for k, v in vars(state()).items() if v is not None}
+    params.update(changes)
+    params = {k: v for k, v in params.items() if v is not None}
+    for key, prefix in _PREFIX.items():
+        if key in params:
+            params[key] = str(params[key]).removeprefix(prefix)
+    named = {_game_of(_id(k, params.get(k))) for k in _PREFIX} - {None}
+    if params.get("game") is not None and named == {_int(str(params["game"]))}:
+        del params["game"]
+    st.query_params.from_dict(
+        {k: str(v) for k, v in params.items() if _DEFAULTS.get(k) != str(v)}
     )
 
 
 def go(**changes) -> None:
     """Move to a new state and rerun. Keys given as None are dropped."""
-    current = {k: v for k, v in vars(state()).items() if v is not None}
-    current.update(changes)
-    st.query_params.clear()
-    for key, value in current.items():
-        if value is not None:
-            st.query_params[key] = str(value)
+    _write(**changes)
     st.rerun()
 
 
 def set_quietly(**changes) -> None:
     """Record state in the URL without a rerun, for widget-driven changes."""
-    for key, value in changes.items():
-        if value is None:
-            st.query_params.pop(key, None)
-        else:
-            st.query_params[key] = str(value)
+    _write(**changes)
 
 
 #: The switch's labels, by view.

@@ -14,8 +14,20 @@ _CSS = f"""
 html, body, .stApp {{ font-family: {palette.FONT}; }}
 .stApp {{ background: {palette.PAGE}; }}
 [data-testid="stHeader"] {{ background: transparent; }}
+/* Laid out for laptop and desktop screens: below `min-width` the page keeps
+   its layout and scrolls sideways (a phone pinch-zooms) rather than stacking
+   its columns, which would separate the overlays pinned to the charts. */
 .block-container {{
-  padding: 1.1rem 1.5rem 2rem; max-width: 1800px;
+  padding: 1.1rem 1.5rem 2rem; max-width: 1800px; min-width: 1200px;
+}}
+/* Streamlit stacks columns on narrow windows (a media query on the window,
+   not the page): keep them side by side, as at 1200 px. */
+@media (max-width: 1200px) {{
+  [data-testid="stColumn"] {{ min-width: 0 !important; }}
+  /* Centred, a wider page would overflow both sides and its left part could
+     not be scrolled to: pin it to the left so it overflows to the right. */
+  .block-container {{ margin-left: 0 !important; }}
+  [data-testid="stMain"] {{ overflow-x: auto !important; align-items: flex-start !important; }}
 }}
 
 h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{

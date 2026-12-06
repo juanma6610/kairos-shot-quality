@@ -14,7 +14,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1])
 )  # `app` is project code, not installed
 
-from app import data, nav, style
+from app import data, nav, style, what_if
 from app.views import game, play, shot
 
 st.set_page_config(
@@ -42,3 +42,4 @@ if stale := data.stale():
 
 VIEWS = {"game": game.render, "shot": shot.render, "play": play.render}
 VIEWS[nav.state().view](nav.state())
+what_if.warm()  # after the page is drawn: the what-if model, in the background

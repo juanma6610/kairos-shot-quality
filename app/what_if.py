@@ -23,6 +23,7 @@ so the what-if starts at the tile's value and never contradicts it.
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -36,7 +37,14 @@ from kairoskit.models.kinematics import arrival_time
 if TYPE_CHECKING:
     from sklearn.ensemble import HistGradientBoostingRegressor
 
-__all__ = ["DEFENDER_STEP", "REACH_SECONDS", "SHOOTER_STEP", "quality", "reachable"]
+__all__ = [
+    "DEFENDER_STEP",
+    "REACH_SECONDS",
+    "SHOOTER_STEP",
+    "quality",
+    "reachable",
+    "warm",
+]
 
 #: How far each defender's closeness is felt, in ft: the decay of the smooth
 #: "defenders nearby" and "defenders in front" sums. Convention.
@@ -89,6 +97,16 @@ def _features(sx, sy, dx, dy, type_code: int) -> np.ndarray:
             np.full(len(sx), type_code, dtype=float),
         ]
     )
+
+
+@st.cache_resource(show_spinner=False)
+def warm() -> threading.Thread:
+    """Fit `_model` in a background thread, once per process, so it is ready by
+    the first what-if move instead of costing it importing scikit-learn and the
+    fit. Called after the page is drawn, so it never delays a view."""
+    thread = threading.Thread(target=_model, name="what-if-warm", daemon=True)
+    thread.start()
+    return thread
 
 
 @st.cache_resource(show_spinner=False)

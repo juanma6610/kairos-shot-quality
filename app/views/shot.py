@@ -243,9 +243,11 @@ def _panel(
             + '<ol class="whatif-steps"><li>Click a defender or the shooter</li>'
             "<li>Click a spot in the shaded area</li></ol></div>"
         )
-    change = after - q
-    tone = "up" if change > 0.005 else "down" if change < -0.005 else ""
+    # Each number in its own colour, from the attack's side: a step back
+    # beyond the arc can lower the quality yet raise the expected points.
     before_pts, after_pts = _points(shot), _points(seen)
+    tone = _tone(after - q)
+    pts_tone = _tone(after_pts - before_pts)
     real = release.select("playerId", "x", "y").rows()
     went = {
         pid: np.hypot(x - moves[pid][0], y - moves[pid][1])
@@ -263,12 +265,18 @@ def _panel(
         "</div>"
         '<div class="whatif-metric"><small>Expected points</small>'
         f'<div><span class="was">{before_pts:.2f}</span><span class="arrow">→</span>'
-        f'<strong class="{tone}">{after_pts:.2f}</strong></div>'
-        f'<em class="{tone}">{after_pts - before_pts:+.2f}</em></div>'
+        f'<strong class="{pts_tone}">{after_pts:.2f}</strong></div>'
+        f'<em class="{pts_tone}">{after_pts - before_pts:+.2f}</em></div>'
         f'<div class="whatif-sub">Moved</div><ul class="whatif-moved">{rows}</ul>'
         + status
         + "</div>"
     )
+
+
+def _tone(change: float) -> str:
+    """`up` or `down` for a change in the attack's favour or against it, blank
+    within half a point of quality (or 0.005 expected points) of none."""
+    return "up" if change > 0.005 else "down" if change < -0.005 else ""
 
 
 def _on_click(*, key: str, keys: dict[str, str]) -> None:

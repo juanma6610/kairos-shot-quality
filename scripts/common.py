@@ -26,6 +26,8 @@ HAS_QUALITY = pl.col("shotQuality").is_not_null()
 #: Shot types finished at the rim.
 RIM_TYPES = ["layup", "dunk", "tip", "lob"]
 INK = skillcorner_colors.primary_colors_hex_codes["PITCH SHADOW"]
+GREEN = skillcorner_colors.primary_colors_hex_codes["PHYSICAL PITCH"]
+GREY = skillcorner_colors.primary_colors_hex_codes["INNOVATION"]
 RED = skillcorner_colors.red_hex_codes["80% TINT HEX"]
 
 
@@ -202,6 +204,27 @@ def bar_panel(
     ax.grid(axis="x", color="#e6e6e6", linestyle="-", linewidth=0.6)
     ax.grid(axis="y", visible=False)
     return to_image(fig)
+
+
+def interval_dots(
+    ax, labels: list[str], values, lo, hi, colors: list[str], fmt: str = "{:+.0f}"
+) -> None:
+    """One row per label, top to bottom: the estimate as a dot, its interval as a line, the value printed past
+    the interval. Dots, not bars, so the axis need not start at zero."""
+    y = list(range(len(labels)))[::-1]
+    ax.hlines(y, lo, hi, colors=colors, linewidth=2)
+    ax.scatter(
+        values, y, s=80, color=colors, edgecolor="white", linewidth=1.5, zorder=3
+    )
+    span = max(hi) - min(lo)
+    for yi, v, h in zip(y, values, hi):
+        ax.text(h + 0.04 * span, yi, fmt.format(v), va="center", fontsize=9, color=INK)
+    ax.set_yticks(y, labels, color=INK)
+    ax.set_ylim(-0.6, len(labels) - 0.4)
+    ax.set_xlim(min(lo) - 0.1 * span, max(hi) + 0.25 * span)
+    ax.tick_params(axis="y", length=0)
+    ax.grid(axis="x", color="#e6e6e6", linewidth=0.6)
+    ax.spines[["top", "right", "left"]].set_visible(False)
 
 
 def join(left: Image.Image, right: Image.Image, gap: int = 60) -> Image.Image:

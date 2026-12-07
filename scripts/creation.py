@@ -20,8 +20,10 @@ shooter missed is a hidden assist.
 Ten games: by play and by team, never by player. Intervals resample whole possessions.
 """
 
+import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
+from matplotlib.figure import Figure
 from PIL import Image
 from sklearn.ensemble import HistGradientBoostingRegressor
 
@@ -29,12 +31,17 @@ from kairoskit.features import ShotFeatures
 from kairoskit.load import Season, Tracked
 from kairoskit.window import FPS
 from scripts.common import (
+    GREEN,
+    GREY,
     HAS_QUALITY,
+    INK,
     POINTS,
+    RED,
     RIM_TYPES,
     bar_panel,
     bootstrap,
     gap,
+    interval_dots,
     join,
 )
 
@@ -429,3 +436,76 @@ def figure(plays: pl.DataFrame, ladder: pl.DataFrame) -> Image.Image:
         order=LADDER,
     )
     return join(left, right)
+
+
+def chain_figure(r: pl.DataFrame, d: pl.DataFrame, n: dict[str, int]) -> Figure:
+    """The pass, three ways. (A) quality created per 100 shots set up by a pass and created alone (`rungs`);
+    (B) points per half-court drive by who finished it (`drives`); (C) passes that set up a shot, the assists
+    among them, and the good looks the box score never counted (`looks`). Intervals are 90%."""
+    fig, (a, b, c) = plt.subplots(1, 3, figsize=(16, 3), gridspec_kw={"wspace": 0.85})
+
+    kind = (
+        pl.when(pl.col("rung").is_in(LADDER[:2]))
+        .then(pl.lit("pass"))
+        .otherwise(pl.lit("alone"))
+    )
+    p = bootstrap(r.with_columns(kind=kind), "kind", ["createdPts"]).sort(
+        "kind", descending=True
+    )
+    est, lo, hi = pass_gap(r)
+    interval_dots(
+        a,
+        ["Set up by a pass", "Created alone"],
+        p["createdPts"] * 100,
+        p["createdPtsLo"] * 100,
+        p["createdPtsHi"] * 100,
+        [GREEN, RED],
+    )
+    a.axvline(0, color=INK, linewidth=0.8)
+    a.set_xlabel("quality created beyond the spot, per 100 shots", color=INK)
+    a.set_title(
+        f"A. A pass adds {est * 100:.0f} per 100 shots\n(90%: {lo * 100:.0f} to {hi * 100:.0f})",
+        loc="left",
+    )
+
+    v = bootstrap(
+        d.filter(pl.col("branch").is_in(["after a pass", "finish"])),
+        "branch",
+        ["value"],
+    )
+    est, lo, hi = gap(
+        d, "value", pl.col("branch") == "after a pass", pl.col("branch") == "finish"
+    )
+    interval_dots(
+        b,
+        ["Teammate shoots after a pass", "Driver finishes"],
+        v["value"],
+        v["valueLo"],
+        v["valueHi"],
+        [GREEN, "#8c8c88"],
+        "{:.2f}",
+    )
+    b.set_xlabel("points per drive", color=INK)
+    b.set_title(
+        f"B. Drives pay through the pass\n{est * 100:+.0f} per 100 drives (90%: {lo * 100:.0f} to {hi * 100:.0f})",
+        loc="left",
+    )
+
+    labels = [
+        "Passes that set up a shot",
+        "Became assists",
+        "Good looks (50%+)",
+        "Good looks missed",
+    ]
+    counts = [n["looks"], n["assists"], n["quality"], n["hidden"]]
+    y = list(range(len(labels)))[::-1]
+    c.barh(y, counts, color=[GREY, GREY, GREY, GREEN], height=0.6)
+    for yi, k in zip(y, counts):
+        c.text(k + 12, yi, str(k), va="center", fontsize=9, color=INK)
+    c.set_yticks(y, labels, color=INK)
+    c.tick_params(axis="y", length=0)
+    c.set_xlim(0, max(counts) * 1.15)
+    c.spines[["top", "right", "left"]].set_visible(False)
+    c.set_xlabel("passes", color=INK)
+    c.set_title(f"C. {n['hidden']} good looks never\ncounted as assists", loc="left")
+    return fig

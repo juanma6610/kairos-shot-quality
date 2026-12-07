@@ -70,7 +70,7 @@ With `shotQuality` carried to the season, a player's shot-making is their FG% ab
 
 ## Conclusion
 
-  1. **Build the shot with the pass.** Passes increase quality; self-created shots fall short, and a drive pays most when collapsing defence and passing out.
+  1. **Build the shot with the pass.** Passes increase quality; self-created shots fall short, and a drive pays most when collapsing the defence and passing out.
   2. **Most shots are worth taking.** Late shots are worse against a set defence, the fix is to create earlier.
   3. **Who shoots is second order.** Choosing the shooter is worth a tenth of creating the shot.
   4. **Shot making is a skill.** 

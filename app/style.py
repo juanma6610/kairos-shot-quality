@@ -550,6 +550,12 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   color: {palette.INK}; font-weight: 500;
 }}
 .stButton > button:hover {{ border-color: {palette.US}; color: {palette.US}; }}
+/* The one primary button, the Shot view's "Watch the play": filled, so it reads
+   as the way into the playback. */
+.stButton > button[kind="primary"] {{
+  background: {palette.US}; border-color: {palette.US}; color: {palette.PAGE}; font-weight: 600;
+}}
+.stButton > button[kind="primary"]:hover {{ filter: brightness(1.12); color: {palette.PAGE}; }}
 [data-testid="stCaptionContainer"] p {{ color: {palette.MUTED}; }}
 hr {{ border-color: {palette.GRID}; }}
 

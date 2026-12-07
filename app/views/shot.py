@@ -197,6 +197,18 @@ def _what_if(
                 selection_mode="points",
             )
         with c_panel:
+            if shot["chanceId"] and st.button(
+                "▶ Watch the play",
+                key=f"watch-{shot['shotId']}",
+                type="primary",
+                width="stretch",
+            ):
+                nav.go(
+                    view="play",
+                    game=shot["gameId"],
+                    chance=shot["chanceId"],
+                    shot=shot["shotId"],
+                )
             st.markdown(
                 _panel(shot, seen, release, players, moves, picked),
                 unsafe_allow_html=True,

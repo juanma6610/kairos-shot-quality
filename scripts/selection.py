@@ -25,8 +25,10 @@ family (rim, other two, three) comes from the season aggregates, shrunk by the r
   w_j = 5 · possessions_j / Σ possessions.
 """
 
+import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
+from matplotlib.figure import Figure
 from sklearn.impute import SimpleImputer
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
@@ -37,7 +39,17 @@ from kairoskit.court import in_restricted_area, is_three
 from kairoskit.features import ShotFeatures, xy
 from kairoskit.load import Season, Tracked
 from kairoskit.window import orient
-from scripts.common import HAS_QUALITY, POINTS, canonical, per_player, resample, zone
+from scripts.common import (
+    GREEN,
+    GREY,
+    HAS_QUALITY,
+    INK,
+    POINTS,
+    canonical,
+    per_player,
+    resample,
+    zone,
+)
 from scripts.quality import (
     CONTESTS,
     JOINT,
@@ -511,7 +523,7 @@ def allocation(s: Season, making: pl.DataFrame) -> dict[str, float]:
 # ------------------------------------------------------------------ who: season, per team
 
 
-def _lpl(s: Season, m: pl.DataFrame) -> pl.DataFrame:
+def team_lpl(s: Season, m: pl.DataFrame) -> pl.DataFrame:
     """Lineup points lost per 100 team possessions per team, `teamId`, `team`, `lpl`, from shot-making `m`
     (`draw`), players with `MIN_POSSESSIONS` on the team."""
     rows = (
@@ -571,12 +583,77 @@ def _lpl(s: Season, m: pl.DataFrame) -> pl.DataFrame:
 
 def season_allocation(
     s: Season, making: pl.DataFrame, draws: int = DRAWS
-) -> dict[str, float]:
-    """League mean LPL per 100 possessions, with a 90% interval from shot-making drawn from its posterior
-    (recentred, as the best of noisy rankings inflates every loss): `lpl`, `lo`, `hi`, `teams`."""
-    teams = _lpl(s, draw(making, None))
+) -> tuple[pl.DataFrame, dict[str, float]]:
+    """Each team's LPL per 100 possessions (`team_lpl`, at the posterior means), and the league mean with a 90%
+    interval from shot-making drawn from its posterior (recentred, as the best of noisy rankings inflates every
+    loss): `lpl`, `lo`, `hi`."""
+    teams = team_lpl(s, draw(making, None))
     lpl = float(teams["lpl"].mean())
     rng = np.random.default_rng(1)
-    means = np.array([_lpl(s, draw(making, rng))["lpl"].mean() for _ in range(draws)])
+    means = np.array(
+        [team_lpl(s, draw(making, rng))["lpl"].mean() for _ in range(draws)]
+    )
     lo, hi = np.quantile(means, [0.05, 0.95]) - means.mean()
-    return {"lpl": lpl, "lo": lpl + lo, "hi": lpl + hi, "teams": teams.height}
+    return teams, {"lpl": lpl, "lo": lpl + lo, "hi": lpl + hi}
+
+
+def who_figure(
+    plays: pl.DataFrame,
+    lost: dict[str, float],
+    teams: pl.DataFrame,
+    season: dict[str, float],
+) -> Figure:
+    """Who shoots, against how the shot was made. (A) in points per 100 shots: the gap between the best and the
+    worst play (`creation.by_play`) and what choosing the best shooter would gain (`allocation`); (B) each team's
+    season points lost to allocation per 100 possessions, the league mean dashed (`season_allocation`)."""
+    fig, (a, b) = plt.subplots(
+        1, 2, figsize=(13, 3.6), gridspec_kw={"wspace": 0.45, "width_ratios": [1, 1.1]}
+    )
+    spread = float(plays["createdPts"].max() - plays["createdPts"].min()) * 100
+    labels = ["Best play vs worst play", "Choosing the best shooter"]
+    a.barh([1, 0], [spread, lost["lost"]], color=[GREEN, GREY], height=0.55)
+    a.errorbar(
+        lost["lost"],
+        0,
+        xerr=[[lost["lost"] - lost["lo"]], [lost["hi"] - lost["lost"]]],
+        color=INK,
+        capsize=3,
+    )
+    for yi, v in ((1, spread), (0, lost["hi"])):
+        a.text(
+            v + 0.5,
+            yi,
+            f"{spread:.0f}" if yi else f"{lost['lost']:.1f}",
+            va="center",
+            fontsize=9,
+            color=INK,
+        )
+    a.set_yticks([1, 0], labels, color=INK)
+    a.tick_params(axis="y", length=0)
+    a.set_xlim(0, spread * 1.15)
+    a.spines[["top", "right", "left"]].set_visible(False)
+    a.set_xlabel("points per 100 shots", color=INK)
+    a.set_title(
+        f"A. How the shot is made matters {spread / lost['lost']:.0f}x more than who takes it",
+        loc="left",
+    )
+
+    t = teams.sort("lpl")
+    b.barh(t["team"], t["lpl"], color=GREY, height=0.7)
+    b.axvline(season["lpl"], color=INK, linestyle="--", linewidth=1)
+    b.text(
+        season["lpl"],
+        len(t) - 0.2,
+        f" league {season['lpl']:.2f}",
+        fontsize=9,
+        color=INK,
+        va="bottom",
+    )
+    b.tick_params(axis="y", length=0, labelsize=8)
+    b.spines[["top", "right", "left"]].set_visible(False)
+    b.set_xlabel("season points lost to allocation, per 100 possessions", color=INK)
+    b.set_title(
+        f"B. Season: {season['lpl']:.2f} per 100 possessions (90%: {season['lo']:.2f} to {season['hi']:.2f})",
+        loc="left",
+    )
+    return fig

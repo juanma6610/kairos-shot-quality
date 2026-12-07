@@ -414,7 +414,7 @@ def figure(plays: pl.DataFrame, ladder: pl.DataFrame) -> Image.Image:
         "A. Passes create good shots. Isolations are costly.",
         a.loc[a["value"] >= CLEAR_EFFECT, "name"].tolist(),
         a.loc[a["value"] <= -CLEAR_EFFECT, "name"].tolist(),
-        (8, 4.2),
+        (5.2, 3.4),
         limits,
     )
     right = bar_panel(
@@ -424,7 +424,7 @@ def figure(plays: pl.DataFrame, ladder: pl.DataFrame) -> Image.Image:
         "B. Teamwork makes the dream work.",
         b.loc[b["value"] > 0, "name"].tolist(),
         b.loc[b["value"] < 0, "name"].tolist(),
-        (5.5, 4.2),
+        (3.6, 3.4),
         limits,
         order=LADDER,
     )

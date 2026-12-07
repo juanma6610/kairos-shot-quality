@@ -146,7 +146,7 @@ def to_image(fig) -> Image.Image:
     """A matplotlib figure as an RGB image, closed afterwards. skillcornerviz builds its own figures and
     cannot draw into a shared one, so panels are joined as images."""
     buffer = io.BytesIO()
-    fig.savefig(buffer, dpi=200, bbox_inches="tight", facecolor=fig.get_facecolor())
+    fig.savefig(buffer, dpi=300, bbox_inches="tight", facecolor=fig.get_facecolor())
     plt.close(fig)
     buffer.seek(0)
     return Image.open(buffer).convert("RGB")

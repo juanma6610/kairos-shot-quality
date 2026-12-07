@@ -402,7 +402,7 @@ def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Image.Image:
         "A. Where is it worth it to shoot?",
         a.loc[a["clear"], "name"].tolist(),
         [],
-        (5.5, 5),
+        (3.6, 3.6),
         (0.0, float(a["value"].max())),
     )
     d = (
@@ -436,7 +436,16 @@ def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Image.Image:
             secondary_highlight_group=d.loc[d["below"], "player_name"].tolist(),
             secondary_highlight_color=RED,
             plot_title="B. Who gets good looks, and who makes them.",
-            figsize=(8, 5),
+            figsize=(5.2, 3.6),
         )
     ax.title.set_fontsize(11)
+    # adjust_text leaves some names overlapping: the left one of each such pair ends at its dot instead
+    names = [t for t in ax.texts if t.get_text() in set(d["player_name"])]
+    renderer = fig.canvas.get_renderer()
+    for a in names:
+        for b in names:
+            left_of = a.get_position()[0] < b.get_position()[0]
+            box_a, box_b = (t.get_window_extent(renderer) for t in (a, b))
+            if a is not b and left_of and box_a.overlaps(box_b):
+                a.set_horizontalalignment("right")
     return join(left, to_image(fig))

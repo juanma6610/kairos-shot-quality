@@ -36,6 +36,7 @@ from scripts.common import (
     HAS_QUALITY,
     INK,
     POINTS,
+    READABLE,
     RED,
     RIM_TYPES,
     bar_panel,
@@ -438,11 +439,12 @@ def figure(plays: pl.DataFrame, ladder: pl.DataFrame) -> Image.Image:
     return join(left, right)
 
 
+@plt.rc_context(READABLE)
 def chain_figure(r: pl.DataFrame, d: pl.DataFrame, n: dict[str, int]) -> Figure:
     """The pass, three ways. (A) quality created per 100 shots set up by a pass and created alone (`rungs`);
     (B) points per half-court drive by who finished it (`drives`); (C) passes that set up a shot, the assists
     among them, and the good looks the box score never counted (`looks`). Intervals are 90%."""
-    fig, (a, b, c) = plt.subplots(1, 3, figsize=(16, 3), gridspec_kw={"wspace": 0.85})
+    fig, (a, b, c) = plt.subplots(3, 1, figsize=(10, 9.5), gridspec_kw={"hspace": 0.9})
 
     kind = (
         pl.when(pl.col("rung").is_in(LADDER[:2]))
@@ -464,8 +466,7 @@ def chain_figure(r: pl.DataFrame, d: pl.DataFrame, n: dict[str, int]) -> Figure:
     a.axvline(0, color=INK, linewidth=0.8)
     a.set_xlabel("quality created beyond the spot, per 100 shots", color=INK)
     a.set_title(
-        f"A. A pass adds {est * 100:.0f} per 100 shots\n(90%: {lo * 100:.0f} to {hi * 100:.0f})",
-        loc="left",
+        f"A. A pass adds {est * 100:.0f} per 100 shots (90%: {lo * 100:.0f} to {hi * 100:.0f})"
     )
 
     v = bootstrap(
@@ -487,8 +488,7 @@ def chain_figure(r: pl.DataFrame, d: pl.DataFrame, n: dict[str, int]) -> Figure:
     )
     b.set_xlabel("points per drive", color=INK)
     b.set_title(
-        f"B. Drives pay through the pass\n{est * 100:+.0f} per 100 drives (90%: {lo * 100:.0f} to {hi * 100:.0f})",
-        loc="left",
+        f"B. Drives pay through the pass: {est * 100:+.0f} per 100 drives (90%: {lo * 100:.0f} to {hi * 100:.0f})"
     )
 
     labels = [
@@ -501,11 +501,11 @@ def chain_figure(r: pl.DataFrame, d: pl.DataFrame, n: dict[str, int]) -> Figure:
     y = list(range(len(labels)))[::-1]
     c.barh(y, counts, color=[GREY, GREY, GREY, GREEN], height=0.6)
     for yi, k in zip(y, counts):
-        c.text(k + 12, yi, str(k), va="center", fontsize=9, color=INK)
+        c.text(k + 12, yi, str(k), va="center", color=INK)
     c.set_yticks(y, labels, color=INK)
     c.tick_params(axis="y", length=0)
     c.set_xlim(0, max(counts) * 1.15)
     c.spines[["top", "right", "left"]].set_visible(False)
     c.set_xlabel("passes", color=INK)
-    c.set_title(f"C. {n['hidden']} good looks never\ncounted as assists", loc="left")
+    c.set_title(f"C. {n['hidden']} good looks never counted as assists")
     return fig

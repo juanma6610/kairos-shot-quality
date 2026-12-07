@@ -45,6 +45,7 @@ from scripts.common import (
     HAS_QUALITY,
     INK,
     POINTS,
+    READABLE,
     canonical,
     per_player,
     resample,
@@ -597,6 +598,7 @@ def season_allocation(
     return teams, {"lpl": lpl, "lo": lpl + lo, "hi": lpl + hi}
 
 
+@plt.rc_context(READABLE)
 def who_figure(
     plays: pl.DataFrame,
     lost: dict[str, float],
@@ -607,7 +609,7 @@ def who_figure(
     worst play (`creation.by_play`) and what choosing the best shooter would gain (`allocation`); (B) each team's
     season points lost to allocation per 100 possessions, the league mean dashed (`season_allocation`)."""
     fig, (a, b) = plt.subplots(
-        1, 2, figsize=(13, 3.6), gridspec_kw={"wspace": 0.45, "width_ratios": [1, 1.1]}
+        2, 1, figsize=(10, 8.5), gridspec_kw={"hspace": 0.45, "height_ratios": [1, 3]}
     )
     spread = float(plays["createdPts"].max() - plays["createdPts"].min()) * 100
     labels = ["Best play vs worst play", "Choosing the best shooter"]
@@ -625,7 +627,6 @@ def who_figure(
             yi,
             f"{spread:.0f}" if yi else f"{lost['lost']:.1f}",
             va="center",
-            fontsize=9,
             color=INK,
         )
     a.set_yticks([1, 0], labels, color=INK)
@@ -634,8 +635,7 @@ def who_figure(
     a.spines[["top", "right", "left"]].set_visible(False)
     a.set_xlabel("points per 100 shots", color=INK)
     a.set_title(
-        f"A. How the shot is made matters {spread / lost['lost']:.0f}x more than who takes it",
-        loc="left",
+        f"A. How the shot is made matters {spread / lost['lost']:.0f}x more than who takes it"
     )
 
     t = teams.sort("lpl")
@@ -643,17 +643,13 @@ def who_figure(
     b.axvline(season["lpl"], color=INK, linestyle="--", linewidth=1)
     b.text(
         season["lpl"],
-        len(t) - 0.2,
-        f" league {season['lpl']:.2f}",
-        fontsize=9,
+        0,
+        f"  league {season['lpl']:.2f} (90%: {season['lo']:.2f} to {season['hi']:.2f})",
         color=INK,
-        va="bottom",
+        va="center",
     )
-    b.tick_params(axis="y", length=0, labelsize=8)
+    b.tick_params(axis="y", length=0, labelsize=11)
     b.spines[["top", "right", "left"]].set_visible(False)
-    b.set_xlabel("season points lost to allocation, per 100 possessions", color=INK)
-    b.set_title(
-        f"B. Season: {season['lpl']:.2f} per 100 possessions (90%: {season['lo']:.2f} to {season['hi']:.2f})",
-        loc="left",
-    )
+    b.set_xlabel("season points lost, per 100 possessions", color=INK)
+    b.set_title("B. Season points lost to allocation, by team")
     return fig

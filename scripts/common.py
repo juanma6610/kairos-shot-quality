@@ -29,6 +29,13 @@ INK = skillcorner_colors.primary_colors_hex_codes["PITCH SHADOW"]
 GREEN = skillcorner_colors.primary_colors_hex_codes["PHYSICAL PITCH"]
 GREY = skillcorner_colors.primary_colors_hex_codes["INNOVATION"]
 RED = skillcorner_colors.red_hex_codes["80% TINT HEX"]
+#: Text sizes for the notebook's matplotlib figures, drawn at notebook width (about 10 in) so nothing is scaled down.
+READABLE = {
+    "font.size": 12,
+    "axes.titlesize": 13,
+    "axes.titleweight": "bold",
+    "axes.titlelocation": "left",
+}
 
 
 # ------------------------------------------------------------------ players and zones
@@ -218,7 +225,7 @@ def interval_dots(
     )
     span = max(hi) - min(lo)
     for yi, v, h in zip(y, values, hi):
-        ax.text(h + 0.04 * span, yi, fmt.format(v), va="center", fontsize=9, color=INK)
+        ax.text(h + 0.04 * span, yi, fmt.format(v), va="center", color=INK)
     ax.set_yticks(y, labels, color=INK)
     ax.set_ylim(-0.6, len(labels) - 0.4)
     ax.set_xlim(min(lo) - 0.1 * span, max(hi) + 0.25 * span)

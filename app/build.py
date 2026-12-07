@@ -56,10 +56,9 @@ from kairoskit.models.space import court_zone
 from kairoskit.teamstats import box_score
 from kairoskit.teamstats import ratings as team_ratings
 from kairoskit.window import orient
-from scripts.points_lost import _draw, family_making, per_shot, shots_with_floor
-from scripts.quality_looks import QUALITY_LOOK, secondary
-from scripts.shooting_grades import archetypes, grades
-from scripts.shot_creation import created
+from scripts.creation import QUALITY_LOOK, created, secondary
+from scripts.making import archetypes, grades
+from scripts.selection import draw, family_making, per_shot, shots_with_floor
 
 log = logging.getLogger("app.build")
 
@@ -215,13 +214,13 @@ class Build:
 
     def archetypes(self) -> pl.DataFrame:
         """exp3's shooter archetypes, refitted from the aggregates: `playerId`,
-        `archetype`, `confidence` (`scripts/shooting_grades.archetypes`)."""
+        `archetype`, `confidence` (`scripts/making.archetypes`)."""
         return archetypes(self.season)
 
     def grades(self) -> pl.DataFrame:
         """Season shooting grades: Shot Quality and shot-making per player over the
         293-game aggregates, percentiles within the archetype
-        (`scripts/shooting_grades.grades`)."""
+        (`scripts/making.grades`)."""
         return grades(self.season)
 
     # ------------------------------------------------------------------ shots
@@ -776,22 +775,22 @@ class Build:
         """The README's chain, one row per box-score attempt with a `shotQuality`:
 
         - `baseline` (an average shot's quality from the same spot, held out by game) and `created`
-          (`shotQuality` - `baseline`), `play` (`scripts/shot_creation.created`);
+          (`shotQuality` - `baseline`), `play` (`scripts/creation.created`);
         - `assisterId` / `assisterName`, `assistFrom` / `assistTo`, `secondId` / `secondName`,
           `beforeFrom` / `beforeTo`, `assistStart` / `beforeStart` (the frames they were thrown): the
           assisting pass and the pass before it, attack-normalised
-          (`scripts/quality_looks.secondary`);
+          (`scripts/creation.secondary`);
         - `hiddenAssist`: set up by a pass, missed, and at least `QUALITY_LOOK` likely to go in: a good pass
           the box score never credits;
         - `rank` and `floor`: the shooter's rank and the five attackers' `playerId`s, best first, by season
-          shot-making for this zone family (`scripts/points_lost.per_shot`);
+          shot-making for this zone family (`scripts/selection.per_shot`);
         - the shooter's season (`grades`): `seasonAttempts`, `seasonFg`, `seasonQuality` (the mean quality of
           their attempts), `makingLo` / `makingHi` (90% interval of shot-making), `makingPct`,
           `makingPctLo`, `makingPctHi` (percentiles within the archetype).
         """
         s, t = self.season, self.handle
         made = created(s).select("shotId", "q", "baseline", "created", "play")
-        rank = per_shot(shots_with_floor(s), _draw(family_making(s), None)).select(
+        rank = per_shot(shots_with_floor(s), draw(family_making(s), None)).select(
             "shotId", "rank", "floor"
         )
         looks = t.field_goal_attempts.select(

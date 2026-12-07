@@ -225,7 +225,7 @@ to `cache/app/`, from `kairoskit`:
 | `frames/{gameId}.parquet` | player per frame at 12.5 Hz | `possessionId`, `chanceId`, `period`, `frameIdx`, `gameClock`, `shotClock`, `inPlay`, `offTeamId`, `teamId`, `playerId`, `jersey`, `x`, `y`, `ballX`, `ballY`, `ballZ`, `ballHandlerId`, oriented; `ballPressure`, `laneOpen` (computed at 25 Hz, then thinned) |
 | `release.parquet` | player per shot | the ten players at the release: `attack`, `shooter`, `x`, `y`, `vx`, `vy`, and for defenders `distToShooter`, `timeToReach`; for teammates `laneOpen` |
 | `archetypes.parquet` | player | `playerId`, `archetype`, `confidence`: exp3's shooter archetypes, refitted |
-| `story.parquet` | box-score attempt with a quality | `baseline`, `created`, `play` (`scripts/shot_creation`); `assisterName`, `assistFrom`, `assistTo`, `secondName`, `beforeFrom`, `beforeTo` (`scripts/quality_looks.secondary`); `rank` on the floor (`scripts/points_lost`); the shooter's `makingPct`, `makingPctLo`, `makingPctHi`, `makingLo`, `makingHi` (`grades`) |
+| `story.parquet` | box-score attempt with a quality | `baseline`, `created`, `play` (`scripts/creation`); `assisterName`, `assistFrom`, `assistTo`, `secondName`, `beforeFrom`, `beforeTo` (`scripts/creation.secondary`); `rank` on the floor (`scripts/selection`); the shooter's `makingPct`, `makingPctLo`, `makingPctHi`, `makingLo`, `makingHi` (`grades`) |
 | `similar.parquet` | set per neighbour | `setId`, `chanceId`, `rank`, `otherId`, `otherChanceId`, `distance`, the five nearest by `set_distances` |
 
 **Build cost** is dominated by `ShotFeatures` over ten games and the Playbook

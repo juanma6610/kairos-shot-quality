@@ -365,7 +365,10 @@ def _game_strip(rows: list[dict], current: int) -> None:
     for i, (column, row) in enumerate(zip(columns[1:-1], rows, strict=True)):
         with column.container(key=f"gamecard-{row['gameId']}"):
             st.markdown(_game_card(row, lit=i == current), unsafe_allow_html=True)
-            if st.button("Open", key=f"gamecard-open-{row['gameId']}") and i != current:
+            if (
+                st.button("Open", key=f"gamecard-open-{row['gameId']}", width="stretch")
+                and i != current
+            ):
                 open_game(i)
 
 

@@ -35,7 +35,7 @@ from kairoskit.models.kinematics import COD_MIN_SPEED
 ARROW_SECONDS = 0.4
 #: Playback frames in `frames/` per second of play (`app.build.PLAYBACK_HZ`).
 _PLAYBACK_HZ = 12.5
-#: Fewest season attempts for a verdict on the shooter (`shooting_grades.MIN_ATTEMPTS`).
+#: Fewest season attempts for a verdict on the shooter (`scripts/making.MIN_ATTEMPTS`).
 MIN_SEASON_ATTEMPTS = 100
 #: Tracking frames per second, to turn a pass's frame into seconds before the shot.
 FPS = 25

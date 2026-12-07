@@ -5,7 +5,7 @@
 *SkillCorner × PySport Analytics Cup 2.0, basketball*
 
 **▶ [Watch video](TODO)** ·
-**Open app [KairosLabs](TODO)**
+**Open app [KairosLabs](https://kairoslabs.streamlit.app/)**
 
 ## Introduction
 
@@ -37,9 +37,9 @@ isolate that part, each shot's quality is compared with an average shot from the
 passes before the shot or the shooter's dribbles (B).*
 
 - **Basketball is a team sport, the numbers back it.** Shots set up by a pass beat their spot by 6 points per
-  100, while shots players create for themselves fall 7 short: a 12-point gap (90%: 9 to 16). The second pass is the one that counts: two or more passes add 7, one pass 3. Self-created shots are still worth taking, but the
+  100, while shots players create for themselves fall 7 short: a 12-point gap (90%: 9 to 15). The second pass is the one that counts: two or more passes add 7, one pass 3. Self-created shots are still worth taking, but the
   best looks come from passing and moving.
-- **Drives pay through the pass.** A driver's own finish is worth an average possession (0.97 points); a drive that ends in a teammate's shot is worth 14 points per 100 more (90%: 8 to 21).
+- **Drives pay through the pass.** A driver's own finish is worth an average possession (0.97 points); a drive that ends in a teammate's shot is worth 14 points per 100 more (90%: 7 to 21).
 - **Phantom assists.** Valuing each pass by the quality of the shot it sets up (expected assists), 695 passes led
   to a shot and 280 became assists, yet 33 good looks (50%+) were missed and never counted.
 

@@ -13,11 +13,16 @@ Grades are percentiles within the player's archetype, since a rim big's looks ar
 
 import numpy as np
 import polars as pl
+from matplotlib.lines import Line2D
+from matplotlib.markers import MarkerStyle
+from matplotlib.path import Path
+from matplotlib.transforms import Affine2D
 from PIL import Image
 from skillcornerviz.standard_plots import scatter_plot
 
 from kairoskit.load import Season
 from scripts.common import (
+    GREEN,
     HAS_QUALITY,
     RED,
     canonical,
@@ -46,6 +51,15 @@ PCT_DRAWS = 1000  # draws for the percentile intervals
 ARCHETYPE_MIN_ATTEMPTS = 50
 ARCHETYPE_PRIOR = 10
 ARCHETYPE_K = ARCHETYPE_PCS = 4
+# figure 2: a rim big named in "good looks, made" (second-best shot-making of the bigs, better looks than the first)
+NAMED_BIG = "Giorgi Shermadini"
+# figure 2: one dot shape per archetype
+MARKERS = {
+    "rim big": "s",
+    "lead guard": "D",
+    "scoring wing": "o",
+    "spot-up forward": "^",
+}
 
 
 # ------------------------------------------------------------------ archetypes
@@ -374,9 +388,21 @@ def out_of_sample(s: Season) -> dict[str, float]:
 # ------------------------------------------------------------------ figure 2
 
 
+def _marker(archetype: str) -> Path:
+    """The archetype's dot shape, scaled to a circle's area so size still reads as attempts alone."""
+    style = MarkerStyle(MARKERS[archetype])
+    path = style.get_path().transformed(style.get_transform())
+    if MARKERS[archetype] == "o":
+        return path
+    x, y = path.vertices[:-1].T
+    area = abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))) / 2
+    return path.transformed(Affine2D().scale((np.pi / 4 / area) ** 0.5))
+
+
 def figure(g: pl.DataFrame) -> Image.Image:
-    """Figure 2: Shot Quality against shot-making, one dot per graded player, sized by attempts; only players
-    whose shot-making interval excludes zero are named: green above average, red below."""
+    """Figure 2: Shot Quality against shot-making, one dot per graded player, sized by attempts and shaped by
+    archetype; only players whose shot-making interval excludes zero are named: green above average, red
+    below. `NAMED_BIG`, a rim big who gets good looks and makes them, is named in green too."""
     d = (
         g.filter(pl.col("attempts") >= MIN_ATTEMPTS)
         .select(
@@ -384,6 +410,7 @@ def figure(g: pl.DataFrame) -> Image.Image:
             quality=(pl.col("shotQuality") * 100).round(1),
             making=(pl.col("makingShrunk") * 100).round(1),
             attempts="attempts",
+            archetype="archetype",
             above=pl.col("makingLo") > 0,
             below=pl.col("makingHi") < 0,
         )
@@ -411,6 +438,29 @@ def figure(g: pl.DataFrame) -> Image.Image:
             figsize=(5.2, 3.6),
         )
     ax.title.set_fontsize(11)
+    # shapes by archetype: the first two collections are every dot and the highlighted ones on top
+    shape = {
+        (x, y): _marker(a)
+        for x, y, a in zip(d["quality"], d["making"], d["archetype"], strict=True)
+    }
+    for dots in ax.collections[:2]:
+        dots.set_paths([shape[(x, y)] for x, y in dots.get_offsets()])
+    old = ax.get_legend()
+    handles, labels = ax.get_legend_handles_labels()
+    handles += [Line2D([], [], ls="")] * 2 + [
+        Line2D([], [], ls="", marker=m, mfc="white", mec="black", mew=0.5, ms=6)
+        for m in MARKERS.values()
+    ]
+    labels += [" ", "Archetype:"] + [a.capitalize() for a in MARKERS]
+    ax.legend(
+        handles,
+        labels,
+        frameon=False,
+        fontsize=old.get_texts()[0].get_fontsize(),
+        labelcolor=old.get_texts()[0].get_color(),
+        loc="center left",
+        bbox_to_anchor=(1.01, 0.5),
+    )
     # adjust_text leaves some names overlapping: the left one of each such pair ends at its dot instead
     names = [t for t in ax.texts if t.get_text() in set(d["player_name"])]
     renderer = fig.canvas.get_renderer()
@@ -420,4 +470,29 @@ def figure(g: pl.DataFrame) -> Image.Image:
             box_a, box_b = (t.get_window_extent(renderer) for t in (a, b))
             if a is not b and left_of and box_a.overlaps(box_b):
                 a.set_horizontalalignment("right")
+    # one big in "good looks, made", recoloured in place and named in the others' style
+    big = d[d["player_name"] == NAMED_BIG].iloc[0]
+    dots = ax.collections[0]
+    i = [tuple(o) for o in dots.get_offsets()].index((big["quality"], big["making"]))
+    ax.scatter(
+        big["quality"],
+        big["making"],
+        s=dots.get_sizes()[i],
+        marker=_marker("rim big"),
+        c=GREEN,
+        edgecolor="white",
+        lw=0.5,
+        zorder=5,
+    )
+    ax.text(
+        big["quality"],
+        big["making"] + 0.5,
+        big["player_name"],
+        ha="center",
+        color=names[0].get_color(),
+        fontsize=names[0].get_fontsize(),
+        fontweight="bold",
+        path_effects=names[0].get_path_effects(),
+        zorder=6,
+    )
     return to_image(fig)

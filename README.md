@@ -64,7 +64,7 @@ With only aggregates for the whole season, a linear model that adds up each play
 
 ![Figure 2](app/assets/figures/shooting.png)
 
-*Figure 2. `shotQuality` against shot-making for players with 100+ attempts in the season.*
+*Figure 2. `shotQuality` against shot-making for players with 100+ attempts in the season, shaped by archetype.*
 
 ## Conclusion
 

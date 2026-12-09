@@ -15,6 +15,7 @@ What if: click a defender or the shooter, then a spot they could have reached
 
 from __future__ import annotations
 
+import re
 from functools import partial
 from html import escape
 
@@ -35,8 +36,9 @@ from kairoskit.models.kinematics import COD_MIN_SPEED
 ARROW_SECONDS = 0.4
 #: Playback frames in `frames/` per second of play (`app.build.PLAYBACK_HZ`).
 _PLAYBACK_HZ = 12.5
-#: Fewest season attempts for a verdict on the shooter (`scripts/making.MIN_ATTEMPTS`).
-MIN_SEASON_ATTEMPTS = 100
+#: Fewest season attempts of a kind for its rate to count; below, the row is
+#: greyed. Convention: under ten, one make moves the rate 10 points or more.
+MIN_SPLIT_ATTEMPTS = 10
 #: Tracking frames per second, to turn a pass's frame into seconds before the shot.
 FPS = 25
 #: Player discs and their shadow, as the Play view.
@@ -679,9 +681,7 @@ def _surname(name: str) -> str:
 def _shooter(shot: dict, told: dict) -> str:
     """Two plain answers about the shooter. The five on the floor, best first by
     season shot-making for this kind of shot (rim, two or three; names only).
-    The season: FG% against the mean quality of their attempts, and a verdict
-    from the 90% interval of the gap, Above or Below average only when the
-    interval clears zero."""
+    Then their season on this kind of shot (`_season`)."""
     parts = []
     if told.get("floor"):
         names = dict(
@@ -698,28 +698,72 @@ def _shooter(shot: dict, told: dict) -> str:
             '<span class="pass-when">Season shot-making</span></div>'
             f'<ol class="floor">{rows}</ol></div>'
         )
-    if told.get("seasonFg") is not None:
-        if (told.get("seasonAttempts") or 0) < MIN_SEASON_ATTEMPTS:
-            verdict, tone = "Too few shots", ""
-        elif told["makingLo"] > 0:
-            verdict, tone = "Above-average shooter", "up"
-        elif told["makingHi"] < 0:
-            verdict, tone = "Below-average shooter", "down"
-        else:
-            verdict, tone = "Average shooter", ""
-        parts.append(
-            '<div class="shot-card"><div class="pass-head">'
-            '<span class="shot-card-title">Season</span>'
-            '<span class="pass-when">every game, not just the tracked ten</span>'
-            "</div>"
-            '<div class="season-line">'
-            f"<span>FG% <strong>{pct(told['seasonFg'])}</strong></span>"
-            f"<span>Average quality <strong>{pct(told['seasonQuality'])}</strong></span>"
-            f'<em class="{tone}" title="Above or below average only when '
-            "the season gap between FG% and the quality of their shots is clear "
-            f'of chance (90% interval)">{verdict}</em></div></div>'
-        )
+    parts.append(_season(shot))
     return "".join(parts)
+
+
+def _season_zone(zone: str) -> tuple[str, str] | None:
+    """The aggregates' zone for a tracked one, and its name: "Corner threes"."""
+    if zone == "ra":
+        return "zone_restricted_area", "Restricted-area shots"
+    if zone == "key":
+        return "zone_paint_non_ra", "Paint shots"
+    if "corner three" in zone:
+        return "zone_corner_3", "Corner threes"
+    if zone.endswith("three"):
+        return "zone_above_break_3", "Above-the-break threes"
+    if zone.endswith("two"):
+        return "zone_mid_range", "Midrange twos"
+    return None
+
+
+def _season(shot: dict) -> str:
+    """The shooter's season on this kind of shot, from the 293-game aggregates:
+    from this zone, of this type, contested or not, each made / attempted
+    against the league's rate. A row under `MIN_SPLIT_ATTEMPTS` is greyed."""
+    splits = data.table("splits")
+    me = splits.filter(pl.col("playerId") == shot["shooterId"])
+    if me.is_empty():
+        return ""
+    me = me.row(0, named=True)
+    value = "three" if shot["three"] else "two"
+    kinds = [_season_zone(shot["zone"])]
+    if shot["complexShotType"]:
+        snake = re.sub(r"([A-Z])", r"_\1", shot["complexShotType"]).lower()
+        kinds.append((f"cst_{snake}", f"{_shot_type(shot).capitalize()} shots"))
+    if shot["contestLevel"] in _CONTEST:
+        contested = not _CONTEST[shot["contestLevel"]][1]
+        kinds.append(
+            (
+                f"{'' if contested else 'un'}contested_{value}",
+                f"{'Contested' if contested else 'Uncontested'} {value}s",
+            )
+        )
+    rows = []
+    for kind in kinds:
+        if kind is None or f"{kind[0]}_attempts" not in me:
+            continue
+        column, name = kind
+        tried, made = me[f"{column}_attempts"], me[f"{column}_mades"]
+        league = splits[f"{column}_mades"].sum() / max(
+            splits[f"{column}_attempts"].sum(), 1
+        )
+        rate = made / tried if tried else None
+        tone = (
+            "few" if tried < MIN_SPLIT_ATTEMPTS else "up" if rate >= league else "down"
+        )
+        rows.append(
+            f'<div class="split-row {tone}"><span>{escape(name)}</span>'
+            f"<em>{made}/{tried}</em><strong>{pct(rate) if rate is not None else '–'}"
+            f"</strong><small>{pct(league)}</small></div>"
+        )
+    if not rows:
+        return ""
+    return (
+        '<div class="shot-card"><div class="pass-head">'
+        '<span class="shot-card-title">This shot, all season</span>'
+        '<span class="pass-when">League</span></div>' + "".join(rows) + "</div>"
+    )
 
 
 # ----------------------------------------------------------------------- data
@@ -854,8 +898,9 @@ def release_frame(
             hovertemplate="<b>#%{text} %{customdata[0]}</b><br>"
             "%{customdata[1]} · %{customdata[2]}<extra></extra>",
             # teammates can't be moved: no pointer on them (`style.py`)
+            # and the what-if's step 1 lights over the ones that can (`style.py`)
             meta=[
-                "" if sh or not a else "inert"
+                "pick" if sh or not a else "inert"
                 for sh, a in zip(is_shooter, attack, strict=True)
             ],
         )
@@ -934,6 +979,7 @@ def _what_if_layer(
                 marker={"size": 9, "color": palette.BALL, "opacity": 0.22},
                 customdata=np.column_stack([np.full(len(xs), "move"), xs, ys]),
                 hoverinfo="none",
+                meta="move",  # lights the what-if's step 2 (`style.py`)
             )
         )
         u, v = court.to_half(np.array([who["x"]]), np.array([who["y"]]))

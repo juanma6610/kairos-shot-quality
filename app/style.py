@@ -225,6 +225,24 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   margin: 0; padding-left: 1.1rem; color: {palette.INK_SECONDARY}; font-size: .84rem;
   line-height: 1.9;
 }}
+.whatif-steps li {{ transition: color .15s; }}
+/* The step a hover would take lights up (`_CURSOR_JS` sets `data-hot`). */
+.stApp:has(.js-plotly-plot[data-hot="pick"]) .whatif-steps li:nth-child(1),
+.stApp:has(.js-plotly-plot[data-hot="move"]) .whatif-steps li:nth-child(2) {{
+  color: {palette.US}; font-weight: 600;
+}}
+.split-row {{
+  display: grid; grid-template-columns: minmax(0, 1fr) 3.2rem 2.6rem 2.6rem;
+  gap: .4rem; align-items: baseline; height: 1.7rem;
+}}
+.split-row span {{ color: {palette.INK}; font: 600 .9rem {palette.FONT_DISPLAY}; }}
+.split-row em {{ color: {palette.INK_SECONDARY}; font-style: normal; font-size: .78rem; text-align: right; }}
+.split-row strong {{ font: 700 .95rem {palette.FONT_DISPLAY}; text-align: right; }}
+.split-row small {{ color: {palette.MUTED}; font-size: .78rem; text-align: right; }}
+.split-row.up strong {{ color: {palette.US}; }}
+.split-row.down strong {{ color: {palette.QUALITY_RAMP[0]}; }}
+.split-row.few span, .split-row.few strong, .split-row.few em {{ color: {palette.MUTED}; }}
+.split-foot {{ margin-top: .3rem; color: {palette.MUTED}; font-size: .7rem; text-align: right; }}
 .whatif-note {{ margin: .6rem 0 0; color: {palette.MUTED}; font-size: .76rem; }}
 .shot-result.whatif {{ background: {palette.BALL}; color: {palette.PAGE}; }}
 .pass-head {{ display: flex; justify-content: space-between; align-items: baseline; }}
@@ -247,15 +265,6 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
 }}
 .floor li b {{ width: 1rem; color: {palette.MUTED}; font-weight: 600; }}
 .floor li.me {{ background: {palette.RAISED}; color: {palette.INK}; box-shadow: inset 3px 0 0 {palette.BALL}; }}
-.season-line {{ display: flex; align-items: baseline; gap: .9rem; flex-wrap: wrap; }}
-.season-line span {{ color: {palette.INK_SECONDARY}; font-size: .82rem; }}
-.season-line strong {{ color: {palette.INK}; font: 600 1.25rem {palette.FONT_DISPLAY}; }}
-.season-line em {{
-  margin-left: auto; font: 600 1.05rem {palette.FONT_DISPLAY}; font-style: normal;
-  color: {palette.INK};
-}}
-.season-line em.up {{ color: {palette.US}; }}
-.season-line em.down {{ color: {palette.QUALITY_RAMP[0]}; }}
 
 /* The game strip: an HTML card under an invisible full-size button. */
 .game-card {{
@@ -378,20 +387,22 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   margin: -.4rem 0; color: {palette.INK_SECONDARY};
   font: 600 .66rem {palette.FONT_DISPLAY}; font-variant-numeric: tabular-nums;
 }}
-.flow-label {{
-  margin: -1rem 0 1.1rem; text-align: center; color: {palette.MUTED};
-  font: 600 .58rem {palette.FONT}; letter-spacing: .1em; text-transform: uppercase;
-}}
 /* Plotly puts a pointer on the whole plot; keep it for what can be clicked:
    `_CURSOR_JS` marks a chart `kk-hot` while a point is hovered. */
 .js-plotly-plot .nsewdrag.cursor-pointer {{ cursor: default !important; }}
 .js-plotly-plot.kk-hot .nsewdrag.cursor-pointer {{ cursor: pointer !important; }}
+/* The margin chart is dragged across, not clicked: a resize cursor says so. */
+[class*="st-key-flow-"] .js-plotly-plot .nsewdrag.cursor-pointer {{ cursor: ew-resize !important; }}
 .quality-legend-key {{
   display: flex; flex-direction: column; align-items: center; gap: .15rem;
   margin-top: .6rem; color: {palette.INK_SECONDARY}; font: 600 .66rem {palette.FONT};
   text-align: center;
 }}
-.quality-legend-key em {{ color: {palette.MUTED}; font-style: normal; font-weight: 400; }}
+.quality-legend-key em {{ color: {palette.MUTED}; font-style: normal; font-weight: 400;
+  transition: color .15s;
+}}
+/* Lit while a shot is hovered: `_CURSOR_JS` marks that chart `kk-hot`. */
+.stApp:has(.js-plotly-plot.kk-hot) .quality-legend-key em {{ color: {palette.US}; font-weight: 600; }}
 
 /* Team stats over the lower 340 px of the shot chart (`CHART_HEIGHT` in
    app/views/game.py), away from the hoop where most shots are: pinned to the
@@ -594,23 +605,30 @@ hr {{ border-color: {palette.GRID}; }}
 """
 
 
-#: Marks each Plotly chart `kk-hot` while a clickable point is hovered. A trace
-#: opts out with `meta="inert"`, or point by point with a list of them; traces
-#: with `hoverinfo="skip"` fire no hover at all. Hooked once per chart div.
+#: Marks each Plotly chart `kk-hot` while a clickable point is hovered, and
+#: copies that point's `meta` to the chart's `data-hot` (the what-if's steps
+#: light by it). A trace opts out with `meta="inert"`, or point by point with a
+#: list; traces with `hoverinfo="skip"` fire no hover at all. Hooked once per
+#: chart div.
 _CURSOR_JS = """<script>
 if (!window.kkCursor) {
   window.kkCursor = true;
   const hook = (gd) => {
     if (gd.kkHooked || !gd.on) return;
     gd.kkHooked = true;
-    const inert = (p) => {
+    const tag = (p) => {
       const m = p.data.meta;
-      return (Array.isArray(m) ? m[p.pointNumber] : m) === "inert";
+      return (Array.isArray(m) ? m[p.pointNumber] : m) || "";
     };
-    gd.on("plotly_hover", (e) =>
-      gd.classList.toggle("kk-hot", e.points.some((p) => !inert(p))),
-    );
-    gd.on("plotly_unhover", () => gd.classList.remove("kk-hot"));
+    gd.on("plotly_hover", (e) => {
+      const hot = e.points.find((p) => tag(p) !== "inert");
+      gd.classList.toggle("kk-hot", !!hot);
+      gd.dataset.hot = hot ? tag(hot) : "";
+    });
+    gd.on("plotly_unhover", () => {
+      gd.classList.remove("kk-hot");
+      gd.dataset.hot = "";
+    });
   };
   const scan = () => document.querySelectorAll(".js-plotly-plot").forEach(hook);
   new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });

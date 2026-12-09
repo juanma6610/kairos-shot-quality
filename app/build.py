@@ -13,6 +13,7 @@ built once here from `kairoskit`. Every number a view shows is in a column of th
 | `shots` | field-goal attempt with a location |
 | `archetypes` | player: exp3's shooter archetype, refitted from the aggregates |
 | `grades` | player: season Shot Quality and shot-making, percentiles within the archetype |
+| `splits` | player: season made / attempted by zone, shot type and contest (aggregates) |
 | `teamstats` | team per game: box-score rates and rim/midrange shooting |
 | `typicals` | court zone: medians the Shot view compares against |
 | `timeline` | event, with a plain `label` |
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -222,6 +224,26 @@ class Build:
         293-game aggregates, percentiles within the archetype
         (`scripts/making.grades`)."""
         return grades(self.season)
+
+    def splits(self) -> pl.DataFrame:
+        """Each player's season shooting by kind of shot, from the 293-game
+        aggregates, summed over the teams they played for: `playerId`, `games`,
+        `attempts`, and `*_attempts` / `*_mades` per zone (`zone_*`), shot type
+        (`cst_*`) and contest by value (`contested_*`, `uncontested_*`). Read by
+        the Shot view's "This shot, all season"; the league's rate of a kind is
+        its column sums over every player."""
+        a = self.season.aggregates.shots
+        kinds = re.compile(r"(zone|cst|contested|uncontested)_\w+_(attempts|mades)")
+        counts = [c for c in a.columns if kinds.fullmatch(c)]
+        return (
+            a.group_by(playerId="player_id")
+            .agg(
+                pl.col("games_played").sum().alias("games"),
+                pl.col("attempts").sum(),
+                *(pl.col(c).sum() for c in counts),
+            )
+            .sort("playerId")
+        )
 
     # ------------------------------------------------------------------ shots
 
@@ -860,6 +882,7 @@ TABLES: dict[str, Callable[[Build], pl.DataFrame | None]] = {
     "players": Build.players_by_game,
     "archetypes": Build.archetypes,
     "grades": Build.grades,
+    "splits": Build.splits,
     "shots": Build.shots,
     "teamstats": Build.teamstats,
     "typicals": Build.typicals,

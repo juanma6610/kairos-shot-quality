@@ -101,6 +101,7 @@ def missing() -> list[str]:
         "chances",
         "similar",
         "story",
+        "splits",
     )
     return [t for t in needed if not (app_dir() / f"{t}.parquet").exists()]
 

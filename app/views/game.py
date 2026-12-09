@@ -43,10 +43,6 @@ def render(s: nav.State) -> None:
     _game_strip(rows, game_index)
     with st.container(key="game-banner"):
         st.markdown(_matchup_scoreboard(game), unsafe_allow_html=True)
-        st.markdown(
-            '<div class="flow-label">Score margin · drag across it to filter shots</div>',
-            unsafe_allow_html=True,
-        )
         flow = _flow(game)
         window = st.session_state.get(_window_key(game_id))
         flow_key = f"flow-{game_id}-{st.session_state.get('flow-nonce', 0)}"
@@ -443,6 +439,16 @@ def _flow(game: dict) -> pl.DataFrame:
     return pl.concat([start, scored])
 
 
+def _lead(margin: int, game: dict) -> str:
+    """Who leads, in their colour: "BAXI Manresa by 5", or "Tied"."""
+    if margin == 0:
+        return "Tied"
+    home = margin > 0
+    name = escape(game["homeTeamName" if home else "awayTeamName"])
+    color = palette.HOME if home else palette.AWAY
+    return f"<span style='color:{color}'>{name} by {abs(margin)}</span>"
+
+
 def _flow_chart(
     flow: pl.DataFrame, game: dict, window: tuple[float, float] | None = None
 ) -> go.Figure:
@@ -495,7 +501,10 @@ def _flow_chart(
             selected={"marker": {"opacity": 0}},
             unselected={"marker": {"opacity": 0}},
             customdata=[_clock_at(t) for t in ticks],
-            hovertemplate="%{customdata}<br>margin %{y:+d}<extra></extra>",
+            text=[_lead(int(m), game) for m in np.asarray(margin)[at]],
+            hovertemplate="<b>%{customdata}</b> · %{text}<br>"
+            f"<span style='color:{palette.MUTED};font-size:10px'>"
+            "drag across to filter shots</span><extra></extra>",
             meta="inert",  # dragged, not clicked: no pointer (`style.py`)
             showlegend=False,
         )

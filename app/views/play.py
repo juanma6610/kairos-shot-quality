@@ -1516,29 +1516,23 @@ def _similar(chance: dict, chances: pl.DataFrame) -> None:
             f"{clock(row['startGameClock'])} · "
             f"{named[0] if named else 'unstructured'} · {row['distance']:.1f} ft apart"
         )
-    key = f"similar-select-{chance['chanceId']}"
-    st.selectbox(
+    # Empty until picked, so every play (the first too) counts as a pick.
+    picked = st.selectbox(
         "Select a similar play",
         options=list(labels),
+        index=None,
+        placeholder="Open a similar play",
         format_func=lambda chance_id: labels[chance_id],
         label_visibility="collapsed",
-        key=key,
-        on_change=_open_similar,
-        args=(
-            key,
-            {row["otherChanceId"]: row["gameId"] for row in rows.iter_rows(named=True)},
-        ),
+        key=f"similar-select-{chance['chanceId']}",
     )
-
-
-def _open_similar(key: str, game_by_chance: dict[str, int]) -> None:
-    """Navigate to the newly selected similar play."""
-    chance_id = st.session_state[key]
-    nav.go(
-        view="play",
-        chance=chance_id,
-        game=game_by_chance[chance_id],
-        team=None,
-        side=None,
-        shot=None,
-    )
+    if picked is not None:
+        shots = data.table("shots").filter(pl.col("chanceId") == picked)
+        nav.go(
+            view="play",
+            chance=picked,
+            game=rows.filter(pl.col("otherChanceId") == picked)["gameId"][0],
+            team=None,
+            side=None,
+            shot=shots.sort("startFrame")["shotId"][-1] if shots.height else None,
+        )

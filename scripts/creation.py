@@ -25,6 +25,7 @@ import numpy as np
 import polars as pl
 from matplotlib.figure import Figure
 from PIL import Image
+from skillcornerviz.utils._fonts import load_shentox_fonts
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from kairoskit.features import ShotFeatures
@@ -39,11 +40,10 @@ from scripts.common import (
     READABLE,
     RED,
     RIM_TYPES,
-    bar_panel,
     bootstrap,
     gap,
     interval_dots,
-    join,
+    to_image,
 )
 
 #: Fewest shots a play needs to be read.
@@ -401,42 +401,94 @@ def looks(s: Season) -> dict[str, int]:
 
 
 def figure(plays: pl.DataFrame, ladder: pl.DataFrame) -> Image.Image:
-    """Figure 1, two panels side by side, both in points per 100 shots.
-    (A) the quality each play created beyond its spot (`by_play`): green clearly creates, red clearly spends.
-    (B) the same along the ladder from teamwork to one-on-one (`by_rung`): green above zero, red below."""
-    a = plays.select(
+    """Figure 1, one bar chart in points per 100 shots of quality created beyond the spot, in two groups of
+    rows on one axis: by play (`by_play`; green clearly creates, red clearly spends), then along the ladder
+    from teamwork to one-on-one (`by_rung`; green above zero, red below)."""
+    by_play = plays.select(
         name=pl.col("play").replace_strict(PLAY_NAMES, default=pl.col("play")),
         value=(pl.col("createdPts") * 100).round(0),
-    ).to_pandas()
-    b = ladder.select(
-        name="rung", value=(pl.col("createdPts") * 100).round(0)
-    ).to_pandas()
-    # one measure, one scale: both panels share the range, so bar lengths compare across them
-    values = list(a["value"]) + list(b["value"])
-    limits = (min(min(values), 0.0), max(max(values), 0.0))
-    label = "Quality created beyond the spot (points per 100 shots)"
-    left = bar_panel(
-        a,
-        "value",
-        label,
-        "A. Passes create good shots. Isolations are costly.",
-        a.loc[a["value"] >= CLEAR_EFFECT, "name"].tolist(),
-        a.loc[a["value"] <= -CLEAR_EFFECT, "name"].tolist(),
-        (5.2, 3.4),
-        limits,
+    ).sort("value", descending=True)
+    by_rung = dict(
+        ladder.select("rung", value=(pl.col("createdPts") * 100).round(0)).rows()
     )
-    right = bar_panel(
-        b,
-        "value",
-        label,
-        "B. Teamwork makes the dream work.",
-        b.loc[b["value"] > 0, "name"].tolist(),
-        b.loc[b["value"] < 0, "name"].tolist(),
-        (3.6, 3.4),
-        limits,
-        order=LADDER,
+    groups = [
+        (
+            "How the shot was created",
+            [
+                (
+                    n,
+                    v,
+                    GREEN if v >= CLEAR_EFFECT else RED if v <= -CLEAR_EFFECT else GREY,
+                )
+                for n, v in by_play.rows()
+            ],
+        ),
+        (
+            "Passes before the shot, or the shooter's dribbles",
+            [(n, by_rung[n], GREEN if by_rung[n] > 0 else RED) for n in LADDER],
+        ),
+    ]
+    load_shentox_fonts()
+    plt.rcParams["font.family"] = "Shentox"
+    rows = sum(len(items) + 1.6 for _, items in groups)
+    fig, ax = plt.subplots(figsize=(6.4, 0.24 * rows + 0.6))
+    y, ticks, labels, bold = 0.0, [], [], []
+    for title, items in groups:
+        ax.annotate(
+            title,
+            (0, y),
+            xycoords=("axes fraction", "data"),
+            xytext=(-150, 0),
+            textcoords="offset points",
+            fontsize=8.5,
+            fontweight="bold",
+            color=INK,
+            va="center",
+        )
+        y += 1
+        for name, v, colour in items:
+            ax.barh(y, v, color=colour, height=0.72)
+            ax.text(
+                v + (0.5 if v >= 0 else -0.5),
+                y,
+                f"{v:+.0f}" if v else "+0",
+                ha="left" if v >= 0 else "right",
+                va="center",
+                fontsize=7.5,
+                color=INK,
+            )
+            ticks.append(y)
+            labels.append(name)
+            bold.append(colour != GREY)
+            y += 1
+        y += 0.6
+    ax.set_yticks(ticks, labels, fontsize=7.5)
+    for label, b in zip(ax.get_yticklabels(), bold, strict=True):
+        label.set_fontweight("bold" if b else "normal")
+    ax.invert_yaxis()
+    ax.set_ylim(y - 0.6, -0.8)
+    ax.set_xlim(-17, 14)
+    ax.axvline(0, color=INK, lw=0.8)
+    ax.set_xlabel(
+        "Quality created beyond the spot (points per 100 shots)",
+        fontsize=8,
+        fontweight="bold",
+        color=INK,
     )
-    return join(left, right)
+    ax.tick_params(axis="x", labelsize=7.5)
+    ax.tick_params(axis="y", length=0, pad=6)
+    ax.grid(axis="x", color="#e6e6e6", lw=0.6)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.set_title(
+        "Passes create good shots. Isolations are costly.",
+        fontsize=11,
+        fontweight="bold",
+        color=INK,
+        loc="left",
+        x=-0.47,
+    )
+    return to_image(fig)
 
 
 @plt.rc_context(READABLE)

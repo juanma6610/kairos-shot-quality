@@ -20,9 +20,7 @@ from kairoskit.load import Season
 from scripts.common import (
     HAS_QUALITY,
     RED,
-    bar_panel,
     canonical,
-    join,
     no_show,
     per_player,
     to_image,
@@ -48,14 +46,6 @@ PCT_DRAWS = 1000  # draws for the percentile intervals
 ARCHETYPE_MIN_ATTEMPTS = 50
 ARCHETYPE_PRIOR = 10
 ARCHETYPE_K = ARCHETYPE_PCS = 4
-#: Zone names for Figure 2 (A).
-ZONE_NAMES = {
-    "rim": "Rim",
-    "paint": "Paint",
-    "mid-range": "Mid-range",
-    "corner three": "Corner three",
-    "above-the-break three": "Above-the-break three",
-}
 
 
 # ------------------------------------------------------------------ archetypes
@@ -384,27 +374,9 @@ def out_of_sample(s: Season) -> dict[str, float]:
 # ------------------------------------------------------------------ figure 2
 
 
-def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Image.Image:
-    """Figure 2, two panels side by side.
-    (A) what a shot from each zone is worth against playing on (`selection.summarise` by zone), points per 100
-    shots: green where its interval clears zero.
-    (B) Shot Quality against shot-making, one dot per graded player, sized by attempts; only players whose
-    shot-making interval excludes zero are named: green above average, red below."""
-    a = by_zone.select(
-        name=pl.col("zone").replace_strict(ZONE_NAMES, default=pl.col("zone")),
-        value=(pl.col("selection") * 100).round(0),
-        clear=pl.col("low") > 0,
-    ).to_pandas()
-    left = bar_panel(
-        a,
-        "value",
-        "Value of the shot over playing on (points per 100 shots)",
-        "A. Where is it worth it to shoot?",
-        a.loc[a["clear"], "name"].tolist(),
-        [],
-        (3.6, 3.6),
-        (0.0, float(a["value"].max())),
-    )
+def figure(g: pl.DataFrame) -> Image.Image:
+    """Figure 2: Shot Quality against shot-making, one dot per graded player, sized by attempts; only players
+    whose shot-making interval excludes zero are named: green above average, red below."""
     d = (
         g.filter(pl.col("attempts") >= MIN_ATTEMPTS)
         .select(
@@ -435,7 +407,7 @@ def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Image.Image:
             primary_highlight_group=d.loc[d["above"], "player_name"].tolist(),
             secondary_highlight_group=d.loc[d["below"], "player_name"].tolist(),
             secondary_highlight_color=RED,
-            plot_title="B. Who gets good looks, and who makes them.",
+            plot_title="Who gets good looks, and who makes them.",
             figsize=(5.2, 3.6),
         )
     ax.title.set_fontsize(11)
@@ -448,4 +420,4 @@ def figure(g: pl.DataFrame, by_zone: pl.DataFrame) -> Image.Image:
             box_a, box_b = (t.get_window_extent(renderer) for t in (a, b))
             if a is not b and left_of and box_a.overlaps(box_b):
                 a.set_horizontalalignment("right")
-    return join(left, to_image(fig))
+    return to_image(fig)

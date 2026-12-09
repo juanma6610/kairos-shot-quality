@@ -42,5 +42,6 @@ if stale := data.stale():
 
 VIEWS = {"game": game.render, "shot": shot.render, "play": play.render}
 style.masthead(nav.state().view)
+shot.forget(nav.state().shot if nav.state().view == "shot" else None)
 VIEWS[nav.state().view](nav.state())
 what_if.warm()  # after the page is drawn: the what-if model, in the background

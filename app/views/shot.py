@@ -97,6 +97,16 @@ def render(s: nav.State) -> None:
 
 
 # ------------------------------------------------------------------- what if
+def forget(keep: str | None = None) -> None:
+    """Drop every what-if but the one of shot `keep`: a what-if lasts while its
+    shot is open, and leaving it (another view, another shot) resets it."""
+    kept = set(_keys(keep).values()) if keep else set()
+    state = ("whatif-moves-", "whatif-pick-", "whatif-version-")
+    for k in [k for k in st.session_state if str(k).startswith(state)]:
+        if k not in kept:
+            del st.session_state[k]
+
+
 def _keys(sid: str) -> dict[str, str]:
     """Session-state keys of a shot's what-if: the moves, the picked player, and
     a version that renews the chart's key after each click."""

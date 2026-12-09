@@ -306,7 +306,7 @@ def _play_title(
         )
         + "</div>"
         '<div class="play-matchup-team">'
-        f"<span><small>Defense</small>{escape(dfn)}</span>"
+        f"<span><small>Defence</small>{escape(dfn)}</span>"
         f"{team_logo(chance['defTeamId'], dfn, width=40)}</div></div>"
     )
 
@@ -821,6 +821,7 @@ def _steps(
                             for j, n in zip(jersey[a:b], name[a:b], strict=True)
                         ],
                         "hovertemplate": "<b>%{customdata}</b><extra></extra>",
+                        "meta": "inert",  # hover only: no pointer (`style.py`)
                         "showlegend": False,
                     },
                     {
@@ -859,6 +860,7 @@ def _steps(
                         },
                         "customdata": [ball_tip],
                         "hovertemplate": "<b>%{customdata}</b><extra></extra>",
+                        "meta": "inert",  # hover only: no pointer (`style.py`)
                         "showlegend": False,
                     },
                     _board_text(
@@ -1486,9 +1488,9 @@ def _log(title: str, rows: pl.DataFrame, empty: str) -> str:
 def _similar(chance: dict, chances: pl.DataFrame) -> None:
     """Open one of the five nearest plays when selected."""
     similar = data.table("similar").filter(pl.col("chanceId") == chance["chanceId"])
-    st.markdown("**Similar plays in HoopVault**")
+    st.markdown("**Similar plays**")
     if similar.is_empty():
-        st.caption("No matching plays in HoopVault.")
+        st.caption("No matching plays.")
         return
     others = chances.select(
         otherChanceId="chanceId",

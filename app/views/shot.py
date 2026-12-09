@@ -253,7 +253,9 @@ def _panel(
             head
             + status
             + '<ol class="whatif-steps"><li>Click a defender or the shooter</li>'
-            "<li>Click a spot in the shaded area</li></ol></div>"
+            "<li>Click a spot in the shaded area: where they could have "
+            "got to in time</li></ol>"
+            '<p class="whatif-note">All stats are recomputed for this alternate scenario.</p></div>'
         )
     # Each number in its own colour, from the attack's side: a step back
     # beyond the arc can lower the quality yet raise the expected points.
@@ -505,12 +507,12 @@ def _why(shot: dict, similar: pl.DataFrame, kind: str, told: dict, real: dict) -
         )
     return (
         '<div class="shot-card"><div class="shot-card-title">'
-        f"{escape(kind.capitalize())} · {similar.height}</div>"
+        f"{escape(kind.capitalize())} · {similar.height} shots</div>"
         + _strip(
             similar["shotQuality"].to_numpy(),
             q,
             base,
-            "spot" if spot is not None else "typical",
+            "this spot" if spot is not None else "typical",
             was=real["shotQuality"] if shot.get("whatIf") else None,
         )
         + f'<div class="why-facts">{"".join(facts)}</div></div>'
@@ -606,7 +608,8 @@ def _expected(shot: dict, told: dict, shots: pl.DataFrame, real: dict) -> str:
     up, down = palette.US, palette.QUALITY_RAMP[0]
     return (
         '<div class="shot-card">'
-        '<div class="shot-card-title">Expected points</div>'
+        '<div class="pass-head"><span class="shot-card-title">Expected points'
+        '</span><span class="pass-when">How the look was built</span></div>'
         + _row("Average", _bar(0, average, scale, palette.AXIS), f"{average:.2f}")
         + _row(
             "Spot",
@@ -690,8 +693,9 @@ def _shooter(shot: dict, told: dict) -> str:
             for i, pid in enumerate(told["floor"], start=1)
         )
         parts.append(
-            '<div class="shot-card"><div class="shot-card-title">'
-            "Best at this shot on the floor</div>"
+            '<div class="shot-card"><div class="pass-head">'
+            '<span class="shot-card-title">Best at this shot on the floor</span>'
+            '<span class="pass-when">Season shot-making</span></div>'
             f'<ol class="floor">{rows}</ol></div>'
         )
     if told.get("seasonFg") is not None:
@@ -704,11 +708,16 @@ def _shooter(shot: dict, told: dict) -> str:
         else:
             verdict, tone = "Average shooter", ""
         parts.append(
-            '<div class="shot-card"><div class="shot-card-title">Season</div>'
+            '<div class="shot-card"><div class="pass-head">'
+            '<span class="shot-card-title">Season</span>'
+            '<span class="pass-when">every game, not just the tracked ten</span>'
+            "</div>"
             '<div class="season-line">'
             f"<span>FG% <strong>{pct(told['seasonFg'])}</strong></span>"
             f"<span>Average quality <strong>{pct(told['seasonQuality'])}</strong></span>"
-            f'<em class="{tone}">{verdict}</em></div></div>'
+            f'<em class="{tone}" title="Above or below average only when '
+            "the season gap between FG% and the quality of their shots is clear "
+            f'of chance (90% interval)">{verdict}</em></div></div>'
         )
     return "".join(parts)
 
@@ -844,6 +853,11 @@ def release_frame(
             ),
             hovertemplate="<b>#%{text} %{customdata[0]}</b><br>"
             "%{customdata[1]} · %{customdata[2]}<extra></extra>",
+            # teammates can't be moved: no pointer on them (`style.py`)
+            meta=[
+                "" if sh or not a else "inert"
+                for sh, a in zip(is_shooter, attack, strict=True)
+            ],
         )
     )
 

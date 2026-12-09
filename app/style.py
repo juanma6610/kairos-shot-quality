@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from app import palette
+from app import guide, palette
 
 _CSS = f"""
 <style>
@@ -18,8 +18,12 @@ html, body, .stApp {{ font-family: {palette.FONT}; }}
    its layout and scrolls sideways (a phone pinch-zooms) rather than stacking
    its columns, which would separate the overlays pinned to the charts. */
 .block-container {{
-  padding: 1.1rem 1.5rem 2rem; max-width: 1800px; min-width: 1200px;
+  padding: .6rem 1.5rem 2rem; max-width: 1800px; min-width: 1200px;
 }}
+/* The stylesheet and the cursor script draw nothing, but each would take a
+   row and its gap above the masthead. Hidden, they still apply and run. */
+.stElementContainer:has([data-testid="stMarkdownContainer"] style),
+.stElementContainer:has([data-testid="stHtml"] script) {{ display: none; }}
 /* Streamlit stacks columns on narrow windows (a media query on the window,
    not the page): keep them side by side, as at 1200 px. */
 @media (max-width: 1200px) {{
@@ -221,6 +225,7 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   margin: 0; padding-left: 1.1rem; color: {palette.INK_SECONDARY}; font-size: .84rem;
   line-height: 1.9;
 }}
+.whatif-note {{ margin: .6rem 0 0; color: {palette.MUTED}; font-size: .76rem; }}
 .shot-result.whatif {{ background: {palette.BALL}; color: {palette.PAGE}; }}
 .pass-head {{ display: flex; justify-content: space-between; align-items: baseline; }}
 .pass-when {{ color: {palette.MUTED}; font-size: .68rem; }}
@@ -373,15 +378,29 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   margin: -.4rem 0; color: {palette.INK_SECONDARY};
   font: 600 .66rem {palette.FONT_DISPLAY}; font-variant-numeric: tabular-nums;
 }}
+.flow-label {{
+  margin: -1rem 0 1.1rem; text-align: center; color: {palette.MUTED};
+  font: 600 .58rem {palette.FONT}; letter-spacing: .1em; text-transform: uppercase;
+}}
+/* Plotly puts a pointer on the whole plot; keep it for what can be clicked:
+   `_CURSOR_JS` marks a chart `kk-hot` while a point is hovered. */
+.js-plotly-plot .nsewdrag.cursor-pointer {{ cursor: default !important; }}
+.js-plotly-plot.kk-hot .nsewdrag.cursor-pointer {{ cursor: pointer !important; }}
+.quality-legend-key {{
+  display: flex; flex-direction: column; align-items: center; gap: .15rem;
+  margin-top: .6rem; color: {palette.INK_SECONDARY}; font: 600 .66rem {palette.FONT};
+  text-align: center;
+}}
+.quality-legend-key em {{ color: {palette.MUTED}; font-style: normal; font-weight: 400; }}
 
-/* Team stats over the lower 300 px of the shot chart (`CHART_HEIGHT` in
+/* Team stats over the lower 340 px of the shot chart (`CHART_HEIGHT` in
    app/views/game.py), away from the hoop where most shots are: pinned to the
    bottom of the chart's panel (`st-key-shot-panel-`), inside its padding, so
    the chart keeps its size underneath. */
 [class*="st-key-shot-panel-"] {{ position: relative; }}
 .stats-overlay {{
   position: absolute; left: .8rem; right: .8rem; bottom: 0; z-index: 5;
-  box-sizing: border-box; height: 300px; overflow-y: auto;
+  box-sizing: border-box; height: 340px; overflow-y: auto;
   padding: .6rem .7rem; background: {palette.SURFACE}; opacity: .97;
   border: 1px solid {palette.AXIS}; border-radius: 4px;
 }}
@@ -562,6 +581,8 @@ hr {{ border-color: {palette.GRID}; }}
 .wordmark {{
   font-family: {palette.FONT_DISPLAY}; font-weight: 700; font-size: 1.05rem;
   letter-spacing: .16em; text-transform: uppercase; color: {palette.INK};
+}}
+.st-key-masthead {{
   padding-bottom: .4rem; margin-bottom: .6rem; border-bottom: 1px solid {palette.GRID};
 }}
 .wordmark span {{ color: {palette.US}; }}
@@ -573,9 +594,46 @@ hr {{ border-color: {palette.GRID}; }}
 """
 
 
+#: Marks each Plotly chart `kk-hot` while a clickable point is hovered. A trace
+#: opts out with `meta="inert"`, or point by point with a list of them; traces
+#: with `hoverinfo="skip"` fire no hover at all. Hooked once per chart div.
+_CURSOR_JS = """<script>
+if (!window.kkCursor) {
+  window.kkCursor = true;
+  const hook = (gd) => {
+    if (gd.kkHooked || !gd.on) return;
+    gd.kkHooked = true;
+    const inert = (p) => {
+      const m = p.data.meta;
+      return (Array.isArray(m) ? m[p.pointNumber] : m) === "inert";
+    };
+    gd.on("plotly_hover", (e) =>
+      gd.classList.toggle("kk-hot", e.points.some((p) => !inert(p))),
+    );
+    gd.on("plotly_unhover", () => gd.classList.remove("kk-hot"));
+  };
+  const scan = () => document.querySelectorAll(".js-plotly-plot").forEach(hook);
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  scan();
+}
+</script>"""
+
+
 def inject() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
-    st.markdown(
-        '<div class="wordmark">KAIROS <span>film room</span></div>',
-        unsafe_allow_html=True,
-    )
+    st.html(_CURSOR_JS, unsafe_allow_javascript=True)
+
+
+def masthead(view: str) -> None:
+    """The wordmark, what the app is in one line, and the view's guide."""
+    with st.container(
+        key="masthead",
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center",
+    ):
+        st.markdown(
+            '<div class="wordmark">KAIROS <span>film room</span></div>',
+            unsafe_allow_html=True,
+        )
+        guide.button(view)

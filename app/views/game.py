@@ -25,7 +25,7 @@ QUALITY_RANGE = (0, 1)
 #: The shot charts' height in px: the court's own shape (53.2 × 49.9 ft with its
 #: padding) at the ~596 px its panel gives it in a 1920 px window, so no band is
 #: left under it; narrower, the spare goes below (`constraintoward`). `style.py`'s
-#: `.stats-overlay` covers its lower 300 px.
+#: `.stats-overlay` covers its lower 340 px.
 CHART_HEIGHT = 560
 #: The legend's ticks, in P(make).
 QUALITY_TICKS = np.linspace(0.0, 1.0, 11)
@@ -43,6 +43,10 @@ def render(s: nav.State) -> None:
     _game_strip(rows, game_index)
     with st.container(key="game-banner"):
         st.markdown(_matchup_scoreboard(game), unsafe_allow_html=True)
+        st.markdown(
+            '<div class="flow-label">Score margin · drag across it to filter shots</div>',
+            unsafe_allow_html=True,
+        )
         flow = _flow(game)
         window = st.session_state.get(_window_key(game_id))
         flow_key = f"flow-{game_id}-{st.session_state.get('flow-nonce', 0)}"
@@ -277,7 +281,7 @@ def _shooter_list(
     (`style.py`, `st-key-srow-`), so the whole row picks the shooter."""
     st.markdown(
         '<div class="player-grade-head"><span>Game</span><span>FG</span>'
-        "<span>Quality</span><span>+/-</span></div>",
+        "<span>Quality</span><span>POE</span></div>",
         unsafe_allow_html=True,
     )
     for r in shooters.iter_rows(named=True):
@@ -492,6 +496,7 @@ def _flow_chart(
             unselected={"marker": {"opacity": 0}},
             customdata=[_clock_at(t) for t in ticks],
             hovertemplate="%{customdata}<br>margin %{y:+d}<extra></extra>",
+            meta="inert",  # dragged, not clicked: no pointer (`style.py`)
             showlegend=False,
         )
     )
@@ -703,16 +708,21 @@ def _numbers(df: pl.DataFrame, typical: float, team_id: int, side: str) -> None:
         pct(quality),
         _vs_typical(quality, typical),
         delta_color="normal",
+        help="The chance an average shooter makes "
+        "the look. This is the team's average look, against the average over all games.",
     )
-    # The badge reads "56 scored · 68.1 expected", which has no sign for
+    # The badge reads "56 FG pts · 68.1 expected", which has no sign for
     # Streamlit to colour by, so the colour and arrow follow the value itself.
     over = scored - expected
     c_points.metric(
         "Points over expectation",
         f"{over:+.1f}",
-        f"{scored} scored · {expected:.1f} expected",
+        f"{scored} FG pts · {expected:.1f} expected",
         delta_color="green" if over >= 0 else "red",
         delta_arrow="up" if over >= 0 else "down",
+        help="Field-goal points scored minus what those looks are worth on "
+        "average (quality × 2 or 3). Positive: the team made more than its "
+        "shots deserved. Free throws are left out.",
     )
 
 
@@ -741,7 +751,9 @@ def _quality_legend() -> str:
         '<div class="quality-legend-scale">'
         f'<div class="quality-legend-bar" style="background: linear-gradient({stops})"></div>'
         f'<div class="quality-legend-ticks">{ticks}</div>'
-        "</div></div>"
+        "</div>"
+        '<div class="quality-legend-key"><span>● made</span><span>✕ missed</span>'
+        "<em>Click a shot to analyse it</em></div></div>"
     )
 
 

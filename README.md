@@ -33,7 +33,7 @@ isolate that part, each shot's quality is compared with an average shot from the
 ![Figure 1](app/assets/figures/creation.png)
 *Figure 1. Shot quality created beyond the spot, by play and by the passes before the shot or the shooter's dribbles.*
 
-- **Basketball is a team sport, the numbers back it.** Shots set up by a pass beat their spot by 6 points per
+- **Basketball is a team sport, the numbers back it up.** Shots set up by a pass beat their spot by 6 points per
   100, while shots players create for themselves fall 7 short: a 12-point gap. The second pass is the one that counts: two or more passes add 7, one pass 3. Self-created shots are still worth taking, but the
   best looks come from passing and moving.
 - **Drives pay through the pass.** A driver's own finish is worth an average possession (0.97 points); a drive that ends in a teammate's shot is worth 14 points per 100 more.

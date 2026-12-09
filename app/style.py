@@ -387,6 +387,32 @@ h1, h2, h3, [data-testid="stHeadingWithActionElements"] h3 {{
   margin: -.4rem 0; color: {palette.INK_SECONDARY};
   font: 600 .66rem {palette.FONT_DISPLAY}; font-variant-numeric: tabular-nums;
 }}
+/* Hover help, one card everywhere: Streamlit's `help=` tooltips and the
+   chips' `data-tip`. A heading in bold (`**Title**` first in the help text)
+   sits above the body in small caps. */
+[data-testid="stTooltipContent"],
+.why-fact[data-tip]:hover::after {{
+  max-width: 290px; padding: .65rem .8rem;
+  background: {palette.RAISED}; border: 1px solid {palette.AXIS};
+  border-left: 3px solid {palette.US}; border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  color: {palette.INK_SECONDARY}; font: 400 .78rem/1.45 {palette.FONT};
+  letter-spacing: normal; text-transform: none; text-align: left;
+}}
+/* Streamlit pulls markdown up 1rem, which would clip the last line here. */
+[data-testid="stTooltipContent"] [data-testid="stMarkdownContainer"] {{ margin-bottom: 0; }}
+[data-testid="stTooltipContent"] p {{ margin: 0 0 .3rem; font-size: .78rem; line-height: 1.45; }}
+[data-testid="stTooltipContent"] p:last-child {{ margin-bottom: 0; }}
+[data-testid="stTooltipContent"] strong {{
+  color: {palette.INK}; font-weight: 600; font-size: .68rem;
+  letter-spacing: .1em; text-transform: uppercase;
+}}
+.why-fact[data-tip] {{ position: relative; cursor: help; }}
+.why-fact[data-tip]:hover::after {{
+  content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 8px);
+  z-index: 20; width: 240px; white-space: normal; pointer-events: none;
+}}
+
 /* Plotly puts a pointer on the whole plot; keep it for what can be clicked:
    `_CURSOR_JS` marks a chart `kk-hot` while a point is hovered. */
 .js-plotly-plot .nsewdrag.cursor-pointer {{ cursor: default !important; }}
@@ -592,6 +618,11 @@ hr {{ border-color: {palette.GRID}; }}
 .wordmark {{
   font-family: {palette.FONT_DISPLAY}; font-weight: 700; font-size: 1.05rem;
   letter-spacing: .16em; text-transform: uppercase; color: {palette.INK};
+}}
+/* The Help button, lit in the app's green while its guide is open. */
+.st-key-masthead [data-testid="stPopoverButton"] {{ transition: color .15s, border-color .15s, background .15s; }}
+.st-key-masthead [data-testid="stPopoverButton"][aria-expanded="true"] {{
+  color: {palette.US}; border-color: {palette.US}; background: rgba(0, 200, 0, .08);
 }}
 .st-key-masthead {{
   padding-bottom: .4rem; margin-bottom: .6rem; border-bottom: 1px solid {palette.GRID};

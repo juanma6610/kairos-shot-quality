@@ -717,7 +717,7 @@ def _numbers(df: pl.DataFrame, typical: float, team_id: int, side: str) -> None:
         pct(quality),
         _vs_typical(quality, typical),
         delta_color="normal",
-        help="The chance an average shooter makes "
+        help="**Mean shot quality**\n\nThe chance an average shooter makes "
         "the look. This is the team's average look, against the average over all games.",
     )
     # The badge reads "56 FG pts · 68.1 expected", which has no sign for
@@ -729,7 +729,8 @@ def _numbers(df: pl.DataFrame, typical: float, team_id: int, side: str) -> None:
         f"{scored} FG pts · {expected:.1f} expected",
         delta_color="green" if over >= 0 else "red",
         delta_arrow="up" if over >= 0 else "down",
-        help="Field-goal points scored minus what those looks are worth on "
+        help="**Points over expectation**\n\nField-goal points scored minus "
+        "what those looks are worth on "
         "average (quality × 2 or 3). Positive: the team made more than its "
         "shots deserved. Free throws are left out.",
     )

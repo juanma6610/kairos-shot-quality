@@ -902,15 +902,21 @@ def _scoreboard(fig: go.Figure, chance: dict) -> None:
         (-1, chance["offTeamId"], "ATTACK"),
         (1, chance["defTeamId"], "DEFENCE"),
     ):
+        name = data.team_name(team_id).upper()
         fig.add_annotation(
             x=side * (c + BOARD_TEAM + _BOARD_SCORE / 2),
             y=(y0 + y1) / 2,
             text=(
                 f"<span style='font-size:9px;color:{palette.MUTED}'>{role}</span><br>"
-                f"<b>{escape(data.team_name(team_id).upper()[:16])}</b>"
+                f"<b>{escape(name)}</b>"
             ),
             showarrow=False,
-            font={"family": palette.FONT_DISPLAY, "size": 13, "color": palette.INK},
+            # whole names; the longest (22 letters) shrink to fit the block
+            font={
+                "family": palette.FONT_DISPLAY,
+                "size": min(13, round(13 * 19 / len(name))),
+                "color": palette.INK,
+            },
         )
     p0, p1 = _phase_y()
     fig.add_shape(

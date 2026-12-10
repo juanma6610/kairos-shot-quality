@@ -1,4 +1,4 @@
-# KAIROS: How to build a good shot
+# KAIROS: Where do good looks come from?
 
 > **kai·ros** (/ˈkaɪrɔːs/, *noun*) - the critical moment for action
 

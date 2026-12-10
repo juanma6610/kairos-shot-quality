@@ -4,7 +4,7 @@
 
 *SkillCorner × PySport Analytics Cup 2.0, basketball*
 
-**▶ [Watch video](TODO)** ·
+**▶ [Watch video](https://youtu.be/lTa3gDdVOxs)** ·
 **Open app [KairosLabs](https://kairoslabs.streamlit.app/)**
 
 ## Introduction

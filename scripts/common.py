@@ -1,7 +1,7 @@
 """What every section shares: points, zones, player ids, possession resampling and the figure panels.
 
 The analysis is split by the README's four questions (`quality`, `creation`, `selection`, `making`); each
-module computes, `submission.ipynb` presents.
+module computes, `deep_dive.ipynb` presents.
 """
 
 import io

@@ -1,4 +1,4 @@
-"""Cold start: fetch the dataset if it is not on disk, build the cache, then run the submission notebook.
+"""Cold start: fetch the dataset if it is not on disk, build the cache, then run the deep-dive notebook.
 
 The notebook is executed in place, so its saved outputs and the README figures it writes
 (`app/assets/figures/`) come from this run.
@@ -16,7 +16,7 @@ from kairoskit.fetch import fetch
 from kairoskit.paths import DataNotFoundError, cache, source
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOK = ROOT / "submission.ipynb"
+NOTEBOOK = ROOT / "deep_dive.ipynb"
 log = logging.getLogger("run_all")
 
 
